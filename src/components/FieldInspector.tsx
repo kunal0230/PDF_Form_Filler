@@ -10,6 +10,7 @@ import {
   FileText,
   Layers,
   RotateCcw,
+  ScanSearch,
   Search,
   Trash2,
   Type,
@@ -39,6 +40,8 @@ interface FieldInspectorProps {
   ) => void;
   onDeleteAcroField: (fieldName: string) => void;
   onRestoreAcroField: (fieldName: string) => void;
+  onAutoDetectFields?: () => void;
+  isDetectingFields?: boolean;
   onSelectOverlay: (id: string, pageIndex: number) => void;
   onDeleteOverlay: (id: string) => void;
 }
@@ -57,6 +60,8 @@ export function FieldInspector({
   onChangeAcroField,
   onDeleteAcroField,
   onRestoreAcroField,
+  onAutoDetectFields,
+  isDetectingFields,
   onSelectOverlay,
   onDeleteOverlay,
 }: FieldInspectorProps) {
@@ -172,15 +177,24 @@ export function FieldInspector({
                   No fillable AcroForm fields detected
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                  This appears to be a flat or scanned PDF. Use{" "}
-                  <span className="font-semibold text-slate-700">Erase</span> to
-                  whiteout or cover existing fields/text, and{" "}
+                  This appears to be a flat or scanned PDF. Auto-detect lines,
+                  boxes, and checkboxes, or use{" "}
+                  <span className="font-semibold text-slate-700">Erase</span>,{" "}
                   <span className="font-semibold text-slate-700">Text</span>,{" "}
-                  <span className="font-semibold text-slate-700">Date</span>,{" "}
-                  <span className="font-semibold text-slate-700">Checkmark</span>, or{" "}
-                  <span className="font-semibold text-slate-700">Signature</span>{" "}
-                  to fill anywhere on the page.
+                  <span className="font-semibold text-slate-700">Check</span>, and{" "}
+                  <span className="font-semibold text-slate-700">Sign</span>.
                 </p>
+                {onAutoDetectFields && (
+                  <button
+                    type="button"
+                    disabled={isDetectingFields}
+                    onClick={onAutoDetectFields}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    <ScanSearch className="h-3.5 w-3.5" />
+                    {isDetectingFields ? "Scanning PDF..." : "Auto-Detect Fields"}
+                  </button>
+                )}
               </div>
             ) : filteredFields.length === 0 ? (
               <p className="py-8 text-center text-xs text-slate-500">

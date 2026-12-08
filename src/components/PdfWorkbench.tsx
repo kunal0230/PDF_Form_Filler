@@ -16,6 +16,7 @@ import {
   MousePointer,
   PenTool,
   Redo2,
+  ScanSearch,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -25,6 +26,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import { detectFieldsOnPage } from "@/lib/pdf/detectFields";
 import { exportFilledPdf } from "@/lib/pdf/export";
 import { inspectPdfDocument, PdfLoadError } from "@/lib/pdf/load";
 import { generateSampleInteractiveForm } from "@/lib/pdf/samplePdf";
@@ -103,6 +105,8 @@ export function PdfWorkbench() {
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isMobileInspectorOpen, setIsMobileInspectorOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+  const [isDetectingFields, setIsDetectingFields] = useState(false);
+  const [dismissDetectBanner, setDismissDetectBanner] = useState(false);
   const [exportWarnings, setExportWarnings] = useState<string[]>([]);
 
   const [savedDraft, setSavedDraft] = useState<SavedDraft | null>(null);
@@ -216,6 +220,7 @@ export function PdfWorkbench() {
         setSelectedOverlayId(null);
         setActiveFieldName(null);
         setSavedDraft(null);
+        setDismissDetectBanner(false);
       } catch (err) {
         if (err instanceof PdfLoadError) {
           setLoadError(err.message);
@@ -511,6 +516,66 @@ export function PdfWorkbench() {
     },
     [updateState]
   );
+
+  const handleAutoDetectFields = useCallback(async () => {
+    if (!pdfProxy || !docMeta || isDetectingFields) return;
+    setIsDetectingFields(true);
+    try {
+      const pdfjsLib = await import("pdfjs-dist");
+      const OPS = pdfjsLib.OPS as unknown as Record<string, number>;
+      const detectedAll: PageOverlay[] = [];
+
+      for (const pageMeta of docMeta.pages) {
+        const page = await pdfProxy.getPage(pageMeta.pageIndex + 1);
+        const existingRects: NormalizedRect[] = [
+          ...docMeta.fields
+            .filter((f) => !deletedFields.includes(f.name))
+            .flatMap((f) =>
+              f.widgets
+                .filter((w) => w.pageIndex === pageMeta.pageIndex)
+                .map((w) => w.rect)
+            ),
+          ...overlays
+            .filter((o) => o.pageIndex === pageMeta.pageIndex)
+            .map((o) => o.rect),
+        ];
+        const found = await detectFieldsOnPage(page, pageMeta, existingRects, OPS);
+        detectedAll.push(...found);
+      }
+
+      if (detectedAll.length === 0) {
+        showToast(
+          "info",
+          "No new blank boxes, lines, or checkboxes detected on this PDF."
+        );
+      } else {
+        updateState(
+          (prev) => ({
+            ...prev,
+            overlays: [...prev.overlays, ...detectedAll],
+          }),
+          true
+        );
+        setDismissDetectBanner(true);
+        showToast(
+          "success",
+          `Detected ${detectedAll.length} fillable field(s). Click any box to type or check!`
+        );
+      }
+    } catch {
+      showToast("error", "Could not auto-detect fields on this PDF.");
+    } finally {
+      setIsDetectingFields(false);
+    }
+  }, [
+    pdfProxy,
+    docMeta,
+    isDetectingFields,
+    deletedFields,
+    overlays,
+    updateState,
+    showToast,
+  ]);
 
   const handleUpdateOverlay = useCallback(
     (updated: PageOverlay, commitHistory = true) => {
@@ -1103,6 +1168,21 @@ export function PdfWorkbench() {
 
           <button
             type="button"
+            disabled={isDetectingFields}
+            onClick={handleAutoDetectFields}
+            title="Auto-detect blank lines, boxes, and checkboxes on flat PDFs"
+            className="flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50"
+          >
+            <ScanSearch className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">
+              {isDetectingFields ? "Detecting..." : "Detect Fields"}
+            </span>
+          </button>
+
+          <div className="mx-1 h-5 w-px bg-slate-200" />
+
+          <button
+            type="button"
             disabled={history.past.length === 0}
             onClick={handleUndo}
             title="Undo (Ctrl/Cmd+Z)"
@@ -1241,6 +1321,34 @@ export function PdfWorkbench() {
         </div>
       )}
 
+      {/* Flat PDF Auto-Detect Prompt */}
+      {docMeta.fields.length === 0 && !dismissDetectBanner && overlays.length === 0 && (
+        <div className="flex flex-wrap items-center justify-center gap-3 border-b border-indigo-200 bg-indigo-50/90 px-4 py-2 text-xs text-indigo-950">
+          <span>
+            No fillable AcroForm fields found — this looks like a flat PDF. Want
+            to auto-detect blank lines, boxes, and checkboxes?
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={isDetectingFields}
+              onClick={handleAutoDetectFields}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-semibold text-white shadow-2xs hover:bg-indigo-700 disabled:opacity-50"
+            >
+              <ScanSearch className="h-3.5 w-3.5" />
+              {isDetectingFields ? "Scanning..." : "Auto-Detect Fields"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissDetectBanner(true)}
+              className="rounded px-2 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-100"
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Main 3-Pane Body */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Page Navigator */}
@@ -1347,6 +1455,8 @@ export function PdfWorkbench() {
             onChangeAcroField={handleChangeAcroField}
             onDeleteAcroField={handleDeleteAcroField}
             onRestoreAcroField={handleRestoreAcroField}
+            onAutoDetectFields={handleAutoDetectFields}
+            isDetectingFields={isDetectingFields}
             onSelectOverlay={(id, pageIndex) => {
               setSelectedOverlayId(id);
               setActiveFieldName(null);
@@ -1392,6 +1502,8 @@ export function PdfWorkbench() {
                   onChangeAcroField={handleChangeAcroField}
                   onDeleteAcroField={handleDeleteAcroField}
                   onRestoreAcroField={handleRestoreAcroField}
+                  onAutoDetectFields={handleAutoDetectFields}
+                  isDetectingFields={isDetectingFields}
                   onSelectOverlay={(id, pageIndex) => {
                     setIsMobileInspectorOpen(false);
                     setSelectedOverlayId(id);

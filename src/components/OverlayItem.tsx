@@ -170,13 +170,26 @@ export function OverlayItem({
           setEditing(true);
         }
       }}
+      onClick={(e) => {
+        if (overlay.type === "checkmark" && overlay.checked !== undefined) {
+          e.stopPropagation();
+          onSelect();
+          onUpdate({ ...overlay, checked: !overlay.checked }, true);
+        } else if (isTextLike && overlay.placeholder && !overlay.text && !isEditing) {
+          e.stopPropagation();
+          onSelect();
+          setEditing(true);
+        }
+      }}
       className={`group absolute select-none ${
         selected
           ? "z-30 ring-2 ring-blue-600 ring-offset-1"
           : overlay.type === "whiteout"
           ? "z-15 hover:ring-1 hover:ring-blue-400/80"
+          : isTextLike && overlay.placeholder && !overlay.text
+          ? "z-20 bg-blue-50/45 ring-1 ring-blue-400/75 hover:bg-blue-50/75"
           : "z-20 hover:ring-1 hover:ring-blue-400/80"
-      } ${isEditing ? "cursor-text" : "cursor-move"}`}
+      } ${isEditing ? "cursor-text" : (overlay.type === "checkmark" || overlay.type === "cross") && overlay.checked !== undefined ? "cursor-pointer" : "cursor-move"}`}
     >
       {/* Floating toolbar when selected */}
       {selected && (
@@ -404,46 +417,59 @@ export function OverlayItem({
                 textAlign: overlay.align,
               }}
             >
-              {overlay.text || "Double-click to type"}
+              {overlay.text || overlay.placeholder || "Double-click to type"}
             </div>
           )}
         </div>
       )}
 
       {(overlay.type === "checkmark" || overlay.type === "cross") && (
-        <svg viewBox="0 0 100 100" className="h-full w-full overflow-visible">
-          {overlay.type === "checkmark" ? (
-            <polyline
-              points="16,54 40,78 84,22"
-              fill="none"
-              stroke={overlay.color}
-              strokeWidth="13"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-            />
-          ) : (
-            <>
-              <line
-                x1="20"
-                y1="20"
-                x2="80"
-                y2="80"
-                stroke={overlay.color}
-                strokeWidth="13"
-                strokeLinecap="round"
-              />
-              <line
-                x1="80"
-                y1="20"
-                x2="20"
-                y2="80"
-                stroke={overlay.color}
-                strokeWidth="13"
-                strokeLinecap="round"
-              />
-            </>
+        <div
+          className={`h-full w-full ${
+            overlay.checked !== undefined
+              ? overlay.checked
+                ? "rounded-[2px] bg-blue-50/60 ring-1 ring-blue-500"
+                : "rounded-[2px] bg-blue-50/45 ring-1 ring-blue-400/80 hover:bg-blue-100/70"
+              : ""
+          }`}
+          title={overlay.label}
+        >
+          {overlay.checked !== false && (
+            <svg viewBox="0 0 100 100" className="h-full w-full overflow-visible">
+              {overlay.type === "checkmark" ? (
+                <polyline
+                  points="16,54 40,78 84,22"
+                  fill="none"
+                  stroke={overlay.color}
+                  strokeWidth="13"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              ) : (
+                <>
+                  <line
+                    x1="20"
+                    y1="20"
+                    x2="80"
+                    y2="80"
+                    stroke={overlay.color}
+                    strokeWidth="13"
+                    strokeLinecap="round"
+                  />
+                  <line
+                    x1="80"
+                    y1="20"
+                    x2="20"
+                    y2="80"
+                    stroke={overlay.color}
+                    strokeWidth="13"
+                    strokeLinecap="round"
+                  />
+                </>
+              )}
+            </svg>
           )}
-        </svg>
+        </div>
       )}
 
       {overlay.type === "whiteout" && (

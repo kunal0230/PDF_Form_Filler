@@ -9,6 +9,7 @@ import {
   pdfRectToNormalizedRect,
   visualPointToPdfPoint,
 } from "../coordinates";
+import { detectFieldsOnPage } from "../detectFields";
 import { exportFilledPdf } from "../export";
 import { inspectPdfDocument, PdfLoadError } from "../load";
 import { generateSampleInteractiveForm } from "../samplePdf";
@@ -313,6 +314,66 @@ describe("AcroForm Inspection, Filling, Unicode & Flattening", () => {
       reinspected.fields.some((f) => f.name === "Full_Legal_Name")
     ).toBe(false);
     expect(reinspected.fields.length).toBe(loadedSample.fields.length - 1);
+  });
+
+  it("auto-detects flat lines, input boxes, checkboxes, and underscore runs on PDFs without AcroForm fields", async () => {
+    const flatPdf = await PDFDocument.create();
+    const page = flatPdf.addPage([612, 792]);
+
+    // 1. Label + horizontal fill line
+    page.drawText("Full Name:", { x: 50, y: 700, size: 11 });
+    page.drawLine({
+      start: { x: 130, y: 698 },
+      end: { x: 350, y: 698 },
+      thickness: 1,
+    });
+
+    // 2. Label + rectangular Date input box
+    page.drawText("Date:", { x: 50, y: 650, size: 11 });
+    page.drawRectangle({
+      x: 130,
+      y: 642,
+      width: 150,
+      height: 22,
+      borderWidth: 1,
+    });
+
+    // 3. Square checkbox + label
+    page.drawRectangle({
+      x: 50,
+      y: 600,
+      width: 14,
+      height: 14,
+      borderWidth: 1,
+    });
+    page.drawText("Agree to terms", { x: 72, y: 603, size: 11 });
+
+    // 4. Underscore placeholder text
+    page.drawText("Email: _______________", { x: 50, y: 550, size: 11 });
+
+    const bytes = new Uint8Array(await flatPdf.save());
+    const loaded = await inspectPdfDocument(bytes, "flat-form.pdf");
+    expect(loaded.fields.length).toBe(0);
+
+    const pdfjsLib = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(bytes) });
+    const proxy = await loadingTask.promise;
+    const pdfjsPage = await proxy.getPage(1);
+
+    const detected = await detectFieldsOnPage(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      pdfjsPage as any,
+      loaded.pages[0],
+      [],
+      pdfjsLib.OPS as unknown as Record<string, number>
+    );
+    await loadingTask.destroy();
+
+    expect(detected.length).toBeGreaterThanOrEqual(4);
+    expect(detected.some((d) => d.type === "text" && d.placeholder?.includes("Full Name"))).toBe(true);
+    expect(detected.some((d) => d.type === "date" && d.placeholder?.includes("Date"))).toBe(true);
+    expect(detected.some((d) => d.type === "checkmark" && d.checked === false)).toBe(true);
+    expect(detected.some((d) => d.type === "text" && d.placeholder?.includes("Email"))).toBe(true);
   });
 
   it("handles unsupported emoji characters gracefully without throwing", async () => {

@@ -77,7 +77,12 @@ export function validateFormBeforeExport(
   }
 
   for (const overlay of overlays) {
-    if ((overlay.type === "text" || overlay.type === "date") && !overlay.text.trim() && !overlay.whiteBackground) {
+    if (
+      (overlay.type === "text" || overlay.type === "date") &&
+      !overlay.text.trim() &&
+      !overlay.whiteBackground &&
+      !overlay.placeholder
+    ) {
       issues.push({
         id: `empty-overlay-${overlay.id}`,
         severity: "warning",

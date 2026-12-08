@@ -366,6 +366,7 @@ export async function exportFilledPdf(
         });
       }
     } else if (overlay.type === "checkmark" || overlay.type === "cross") {
+      if (overlay.checked === false) continue;
       const { vx, vy, vw, vh } = normalizedRectToVisualPoints(
         overlay.rect,
         pageMeta
