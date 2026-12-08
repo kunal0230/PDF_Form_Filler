@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "FormShield PDF — Reliable Private PDF Form Filler",
+  title: "PDF Form Filler",
   description:
     "Fill interactive AcroForm and flat PDFs directly in your browser with zero uploads, validation checks, signatures, and flattened export.",
 };

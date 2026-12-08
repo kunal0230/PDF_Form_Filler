@@ -905,10 +905,10 @@ export function PdfWorkbench() {
               </div>
               <div>
                 <div className="text-sm font-bold tracking-tight text-slate-900">
-                  FormShield PDF
+                  PDF Form Filler
                 </div>
                 <div className="text-[11px] text-slate-500">
-                  Zero-Upload Private PDF Form Filler
+                  Zero-Upload Private Editor
                 </div>
               </div>
             </div>

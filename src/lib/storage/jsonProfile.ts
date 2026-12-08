@@ -44,7 +44,7 @@ export function parseFormProfile(
     ) {
       return {
         error:
-          "Invalid form data file. Expected a FormShield JSON export (version 1).",
+          "Invalid form data file. Expected a PDF Form Filler JSON export (version 1).",
       };
     }
 

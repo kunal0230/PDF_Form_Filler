@@ -1,8 +1,8 @@
-# FormShield PDF — Reliable Private PDF Form Filler
+# PDF Form Filler
 
 A production-ready, zero-upload PDF form filler built with **Next.js (App Router + TypeScript)**, **pdf.js (`pdfjs-dist`)**, and **`pdf-lib`**, ready for zero-config deployment on **Vercel**.
 
-## Why FormShield PDF?
+## Features
 
 - **100% Client-Side & Private**: Sensitive documents (tax, legal, visa, HR, medical forms) never leave your browser—no server upload size limits, no cold starts, no data retention.
 - **Interactive AcroForms + Flat/Scanned PDFs**:
