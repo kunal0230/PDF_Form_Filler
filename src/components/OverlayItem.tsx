@@ -12,7 +12,17 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import type { OverlayFontFamily, PageOverlay, TextOverlay } from "@/lib/pdf/types";
+import {
+  computeDragSnap,
+  computeResizeSnap,
+  type GuideLine,
+} from "@/lib/pdf/snapGuides";
+import type {
+  NormalizedRect,
+  OverlayFontFamily,
+  PageOverlay,
+  TextOverlay,
+} from "@/lib/pdf/types";
 
 interface OverlayItemProps {
   overlay: PageOverlay;
@@ -21,6 +31,8 @@ interface OverlayItemProps {
   scale: number;
   selected: boolean;
   autoEdit?: boolean;
+  snapTargets: NormalizedRect[];
+  onSnapGuidesChange: (guides: GuideLine[]) => void;
   onConsumeAutoEdit?: () => void;
   onSelect: () => void;
   onUpdate: (updated: PageOverlay, commitHistory?: boolean) => void;
@@ -50,6 +62,8 @@ export function OverlayItem({
   scale,
   selected,
   autoEdit,
+  snapTargets,
+  onSnapGuidesChange,
   onConsumeAutoEdit,
   onSelect,
   onUpdate,
@@ -86,11 +100,22 @@ export function OverlayItem({
       if (Math.abs(mv.clientX - startX) > 2 || Math.abs(mv.clientY - startY) > 2) {
         moved = true;
       }
-      const nextX = Math.max(0, Math.min(1 - initialRect.width, initialRect.x + dx));
-      const nextY = Math.max(0, Math.min(1 - initialRect.height, initialRect.y + dy));
+      const rawRect: NormalizedRect = {
+        ...initialRect,
+        x: Math.max(0, Math.min(1 - initialRect.width, initialRect.x + dx)),
+        y: Math.max(0, Math.min(1 - initialRect.height, initialRect.y + dy)),
+      };
+      const { rect: snappedRect, guides } = computeDragSnap(
+        rawRect,
+        snapTargets,
+        pageWidthPx,
+        pageHeightPx,
+        mv.altKey
+      );
+      onSnapGuidesChange(guides);
       draft = {
         ...draft,
-        rect: { ...initialRect, x: nextX, y: nextY },
+        rect: snappedRect,
       };
       onUpdate(draft, false);
     };
@@ -98,6 +123,7 @@ export function OverlayItem({
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      onSnapGuidesChange([]);
       if (moved) {
         onUpdate(draft, true);
       } else if (isTextLike) {
@@ -127,18 +153,43 @@ export function OverlayItem({
       const dx = (mv.clientX - startX) / pageWidthPx;
       const dy = (mv.clientY - startY) / pageHeightPx;
 
-      const nextW = Math.max(0.02, Math.min(1 - initialRect.x, initialRect.width + dx));
-      let nextH = Math.max(0.015, Math.min(1 - initialRect.y, initialRect.height + dy));
+      const rawW = Math.max(0.02, Math.min(1 - initialRect.x, initialRect.width + dx));
+      let rawH = Math.max(0.015, Math.min(1 - initialRect.y, initialRect.height + dy));
 
       if (preserveAspect && !mv.shiftKey) {
-        const wPx = nextW * pageWidthPx;
+        const wPx = rawW * pageWidthPx;
         const hPx = wPx / aspect;
-        nextH = Math.max(0.015, Math.min(1 - initialRect.y, hPx / pageHeightPx));
+        rawH = Math.max(0.015, Math.min(1 - initialRect.y, hPx / pageHeightPx));
       }
 
+      const rawRect: NormalizedRect = {
+        ...initialRect,
+        width: rawW,
+        height: rawH,
+      };
+
+      const { rect: snappedRect, guides } = computeResizeSnap(
+        rawRect,
+        snapTargets,
+        pageWidthPx,
+        pageHeightPx,
+        mv.altKey
+      );
+
+      let finalRect = snappedRect;
+      if (preserveAspect && !mv.shiftKey) {
+        const wPx = snappedRect.width * pageWidthPx;
+        const hPx = wPx / aspect;
+        finalRect = {
+          ...snappedRect,
+          height: Math.max(0.015, Math.min(1 - initialRect.y, hPx / pageHeightPx)),
+        };
+      }
+
+      onSnapGuidesChange(guides);
       draft = {
         ...draft,
-        rect: { ...initialRect, width: nextW, height: nextH },
+        rect: finalRect,
       };
       onUpdate(draft, false);
     };
@@ -146,6 +197,7 @@ export function OverlayItem({
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      onSnapGuidesChange([]);
       onUpdate(draft, true);
     };
 

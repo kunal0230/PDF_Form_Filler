@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { GuideLine } from "@/lib/pdf/snapGuides";
 import type {
   AcroFieldValue,
   AcroFieldValues,
@@ -86,6 +87,7 @@ export function PdfPageView({
   const [isNearViewport, setIsNearViewport] = useState(pageMeta.pageIndex < 3);
   const [renderError, setRenderError] = useState<string | null>(null);
   const [drawBoxPreview, setDrawBoxPreview] = useState<NormalizedRect | null>(null);
+  const [activeGuides, setActiveGuides] = useState<GuideLine[]>([]);
 
   const pageWidthPx = Math.round(pageMeta.visualWidth * scale);
   const pageHeightPx = Math.round(pageMeta.visualHeight * scale);
@@ -540,23 +542,66 @@ export function PdfPageView({
           })}
 
           {/* Custom User Overlays */}
-          {overlays.map((overlay) => (
-            <OverlayItem
-              key={overlay.id}
-              overlay={overlay}
-              pageWidthPx={pageWidthPx}
-              pageHeightPx={pageHeightPx}
-              scale={scale}
-              selected={selectedOverlayId === overlay.id}
-              autoEdit={autoEditOverlayId === overlay.id}
-              onConsumeAutoEdit={onConsumeAutoEdit}
-              onSelect={() => onSelectOverlay(overlay.id)}
-              onUpdate={onUpdateOverlay}
-              onDuplicate={onDuplicateOverlay}
-              onDelete={onDeleteOverlay}
-              onTypeOver={onTypeOver}
-            />
-          ))}
+          {overlays.map((overlay) => {
+            const snapTargets: NormalizedRect[] = [
+              ...overlays
+                .filter((other) => other.id !== overlay.id)
+                .map((other) => other.rect),
+              ...visibleFieldsOnPage.map(({ widget }) => widget.rect),
+            ];
+            return (
+              <OverlayItem
+                key={overlay.id}
+                overlay={overlay}
+                pageWidthPx={pageWidthPx}
+                pageHeightPx={pageHeightPx}
+                scale={scale}
+                selected={selectedOverlayId === overlay.id}
+                autoEdit={autoEditOverlayId === overlay.id}
+                snapTargets={snapTargets}
+                onSnapGuidesChange={setActiveGuides}
+                onConsumeAutoEdit={onConsumeAutoEdit}
+                onSelect={() => onSelectOverlay(overlay.id)}
+                onUpdate={onUpdateOverlay}
+                onDuplicate={onDuplicateOverlay}
+                onDelete={onDeleteOverlay}
+                onTypeOver={onTypeOver}
+              />
+            );
+          })}
+
+          {/* Canva-style Smart Alignment Guidelines */}
+          {activeGuides.map((g, idx) =>
+            g.orientation === "vertical" ? (
+              <div
+                key={`vg-${idx}-${g.pos}`}
+                style={{
+                  left: `${g.pos * 100}%`,
+                  top: `${g.start * 100}%`,
+                  height: `${Math.max(0.01, g.end - g.start) * 100}%`,
+                }}
+                className={`pointer-events-none absolute z-40 -translate-x-1/2 ${
+                  g.kind === "page-center"
+                    ? "w-0 border-l border-dashed border-indigo-500"
+                    : "w-px bg-pink-500 shadow-[0_0_2px_rgba(236,72,153,0.45)]"
+                }`}
+              />
+            ) : (
+              <div
+                key={`hg-${idx}-${g.pos}`}
+                style={{
+                  top: `${g.pos * 100}%`,
+                  left: `${g.start * 100}%`,
+                  width: `${Math.max(0.01, g.end - g.start) * 100}%`,
+                }}
+                className={`pointer-events-none absolute z-40 -translate-y-1/2 ${
+                  g.kind === "page-center"
+                    ? "h-0 border-t border-dashed border-indigo-500"
+                    : "h-px bg-pink-500 shadow-[0_0_2px_rgba(236,72,153,0.45)]"
+                }`}
+              />
+            )
+          )}
         </div>
       </div>
     </div>

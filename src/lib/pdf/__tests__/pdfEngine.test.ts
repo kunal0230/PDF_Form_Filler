@@ -11,6 +11,7 @@ import {
 } from "../coordinates";
 import { detectFieldsOnPage } from "../detectFields";
 import { exportFilledPdf } from "../export";
+import { computeDragSnap, computeResizeSnap } from "../snapGuides";
 import { inspectPdfDocument, PdfLoadError } from "../load";
 import { generateSampleInteractiveForm } from "../samplePdf";
 import { validateFormBeforeExport } from "../validation";
@@ -459,5 +460,61 @@ describe("Validation, Undo/Redo History & JSON Profiles", () => {
 
     const bad = parseFormProfile('{"version": 99}');
     expect("error" in bad).toBe(true);
+  });
+
+  it("snaps dragging and resizing overlays to sibling edges and page center with guide lines", () => {
+    const target = { x: 0.2, y: 0.3, width: 0.25, height: 0.05 };
+
+    // Drag slightly offset from target's left edge and top edge -> should snap to both!
+    const dragResult = computeDragSnap(
+      { x: 0.204, y: 0.303, width: 0.15, height: 0.02 },
+      [target],
+      612,
+      792
+    );
+    expect(dragResult.rect.x).toBeCloseTo(0.2, 5);
+    expect(dragResult.rect.y).toBeCloseTo(0.3, 5);
+    expect(dragResult.guides.some((g) => g.orientation === "vertical" && g.pos === 0.2)).toBe(true);
+    expect(dragResult.guides.some((g) => g.orientation === "horizontal" && g.pos === 0.3)).toBe(true);
+
+    // Center-to-center snap when centers are closest
+    const centerToCenter = computeDragSnap(
+      { x: 0.204, y: 0.303, width: 0.15, height: 0.04 },
+      [target],
+      612,
+      792
+    );
+    expect(centerToCenter.rect.y + centerToCenter.rect.height / 2).toBeCloseTo(0.325, 5);
+
+    // Drag near page horizontal center (0.5)
+    const centerResult = computeDragSnap(
+      { x: 0.402, y: 0.1, width: 0.2, height: 0.04 },
+      [],
+      612,
+      792
+    );
+    expect(centerResult.rect.x + centerResult.rect.width / 2).toBeCloseTo(0.5, 5);
+    expect(centerResult.guides.some((g) => g.kind === "page-center" && g.orientation === "vertical")).toBe(true);
+
+    // Alt bypass disables snapping
+    const bypassed = computeDragSnap(
+      { x: 0.204, y: 0.303, width: 0.15, height: 0.04 },
+      [target],
+      612,
+      792,
+      true
+    );
+    expect(bypassed.rect.x).toBe(0.204);
+    expect(bypassed.guides.length).toBe(0);
+
+    // Resize snaps right edge to target's right edge (0.45)
+    const resizeResult = computeResizeSnap(
+      { x: 0.2, y: 0.3, width: 0.246, height: 0.05 },
+      [target],
+      612,
+      792
+    );
+    expect(resizeResult.rect.x + resizeResult.rect.width).toBeCloseTo(0.45, 5);
+    expect(resizeResult.guides.some((g) => g.orientation === "vertical")).toBe(true);
   });
 });

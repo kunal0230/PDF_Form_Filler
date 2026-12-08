@@ -721,12 +721,59 @@ export function PdfWorkbench() {
       ) {
         e.preventDefault();
         handleDeleteOverlay(selectedOverlayId);
+        return;
+      }
+
+      if (
+        selectedOverlayId &&
+        !isEditingText &&
+        (e.key === "ArrowUp" ||
+          e.key === "ArrowDown" ||
+          e.key === "ArrowLeft" ||
+          e.key === "ArrowRight")
+      ) {
+        const selectedOv = overlays.find((o) => o.id === selectedOverlayId);
+        const pageMeta = selectedOv ? docMeta.pages[selectedOv.pageIndex] : null;
+        if (!selectedOv || !pageMeta) return;
+        e.preventDefault();
+        const stepPt = e.shiftKey ? 8 : 1;
+        const dx =
+          e.key === "ArrowLeft"
+            ? -stepPt / pageMeta.visualWidth
+            : e.key === "ArrowRight"
+            ? stepPt / pageMeta.visualWidth
+            : 0;
+        const dy =
+          e.key === "ArrowUp"
+            ? -stepPt / pageMeta.visualHeight
+            : e.key === "ArrowDown"
+            ? stepPt / pageMeta.visualHeight
+            : 0;
+        handleUpdateOverlay(
+          {
+            ...selectedOv,
+            rect: {
+              ...selectedOv.rect,
+              x: Math.max(0, Math.min(1 - selectedOv.rect.width, selectedOv.rect.x + dx)),
+              y: Math.max(0, Math.min(1 - selectedOv.rect.height, selectedOv.rect.y + dy)),
+            },
+          },
+          true
+        );
       }
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [docMeta, selectedOverlayId, handleUndo, handleRedo, handleDeleteOverlay]);
+  }, [
+    docMeta,
+    selectedOverlayId,
+    overlays,
+    handleUndo,
+    handleRedo,
+    handleDeleteOverlay,
+    handleUpdateOverlay,
+  ]);
 
   const scrollToPage = useCallback((pageIndex: number) => {
     const el = pageRefs.current.get(pageIndex);
