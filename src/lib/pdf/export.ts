@@ -96,7 +96,8 @@ export async function exportFilledPdf(
   acroValues: AcroFieldValues,
   overlays: PageOverlay[],
   options: ExportOptions,
-  context?: InternalExportContext
+  context?: InternalExportContext,
+  deletedFields: string[] = []
 ): Promise<ExportResult> {
   const warnings: string[] = [];
   const pdfDoc = await PDFDocument.load(originalBytes, {
@@ -139,8 +140,43 @@ export async function exportFilledPdf(
     return overlay.bold ? sansBold : sansRegular;
   };
 
-  // 1. Apply AcroForm values
+  // 1. Remove deleted AcroForm fields & apply AcroForm values
   const form = pdfDoc.getForm();
+  const deletedSet = new Set(deletedFields);
+  if (deletedSet.size > 0) {
+    for (const field of [...form.getFields()]) {
+      const name = field.getName();
+      if (!deletedSet.has(name)) continue;
+      try {
+        form.removeField(field);
+      } catch {
+        // Fallback if widget lacks /P: clear field value and remove widget refs from pages
+        try {
+          if (field instanceof PDFTextField) field.setText(undefined);
+          else if (field instanceof PDFCheckBox) field.uncheck();
+          else if (
+            field instanceof PDFRadioGroup ||
+            field instanceof PDFDropdown ||
+            field instanceof PDFOptionList
+          ) {
+            field.clear();
+          }
+          const widgets = field.acroField.getWidgets();
+          for (const w of widgets) {
+            const wRef = pdfDoc.context.getObjectRef(w.dict);
+            if (wRef) {
+              for (const p of pdfDoc.getPages()) {
+                p.node.removeAnnot(wRef);
+              }
+            }
+          }
+        } catch {
+          warnings.push(`Could not fully remove field "${name}".`);
+        }
+      }
+    }
+  }
+
   const fields = form.getFields();
 
   for (const field of fields) {
@@ -244,16 +280,32 @@ export async function exportFilledPdf(
     }
   }
 
-  // 2. Render custom overlays (text, date, checkmark, cross, signature)
+  // 2. Render custom overlays (whiteout boxes FIRST so text/marks/signatures sit cleanly on top)
   const pdfPages = pdfDoc.getPages();
   const embeddedImages = new Map<string, PDFImage>();
 
-  for (const overlay of overlays) {
+  const orderedOverlays = [
+    ...overlays.filter((o) => o.type === "whiteout"),
+    ...overlays.filter((o) => o.type !== "whiteout"),
+  ];
+
+  for (const overlay of orderedOverlays) {
     const page = pdfPages[overlay.pageIndex];
     const pageMeta = pagesMeta[overlay.pageIndex];
     if (!page || !pageMeta) continue;
 
-    if (overlay.type === "text" || overlay.type === "date") {
+    if (overlay.type === "whiteout") {
+      const drawBox = normalizedRectToPdfDrawBox(overlay.rect, pageMeta);
+      const { r, g, b } = hexToRgbComponents(overlay.color || "#ffffff");
+      page.drawRectangle({
+        x: drawBox.x,
+        y: drawBox.y,
+        width: drawBox.width,
+        height: drawBox.height,
+        color: rgb(r, g, b),
+        rotate: degrees(drawBox.rotateDegrees),
+      });
+    } else if (overlay.type === "text" || overlay.type === "date") {
       if (!overlay.text.trim() && !overlay.whiteBackground) continue;
 
       const drawBox = normalizedRectToPdfDrawBox(overlay.rect, pageMeta);

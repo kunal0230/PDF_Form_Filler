@@ -8,6 +8,7 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Eraser,
   FileCode2,
   FilePlus2,
   FileUp,
@@ -31,6 +32,7 @@ import type {
   AcroFieldValue,
   AcroFieldValues,
   LoadedPdfDocument,
+  NormalizedRect,
   PageOverlay,
   ValidationIssue,
 } from "@/lib/pdf/types";
@@ -77,7 +79,7 @@ export function PdfWorkbench() {
   const [pdfProxy, setPdfProxy] = useState<PDFDocumentProxy | null>(null);
 
   const [history, setHistory] = useState<HistoryState>(() =>
-    createInitialHistory({ acroValues: {}, overlays: [] })
+    createInitialHistory({ acroValues: {}, overlays: [], deletedFields: [] })
   );
 
   const [activeTool, setActiveTool] = useState<ActiveTool>("select");
@@ -117,6 +119,10 @@ export function PdfWorkbench() {
 
   const acroValues = history.present.acroValues;
   const overlays = history.present.overlays;
+  const deletedFields = useMemo(
+    () => history.present.deletedFields ?? [],
+    [history.present.deletedFields]
+  );
 
   const showToast = useCallback(
     (type: "info" | "error" | "success", message: string) => {
@@ -151,7 +157,11 @@ export function PdfWorkbench() {
     async (
       bytes: Uint8Array,
       fileName: string,
-      restoredState?: { acroValues: AcroFieldValues; overlays: PageOverlay[] }
+      restoredState?: {
+        acroValues: AcroFieldValues;
+        overlays: PageOverlay[];
+        deletedFields?: string[];
+      }
     ) => {
       setIsLoading(true);
       setLoadError(null);
@@ -196,6 +206,7 @@ export function PdfWorkbench() {
         const initSnap = {
           acroValues: initialAcro,
           overlays: initialOverlays,
+          deletedFields: restoredState?.deletedFields ?? [],
         };
         setHistory(createInitialHistory(initSnap));
         lastCommittedSnapshotRef.current = JSON.stringify(initSnap);
@@ -252,6 +263,7 @@ export function PdfWorkbench() {
     await loadDocumentFromBytes(savedDraft.pdfBytes, savedDraft.fileName, {
       acroValues: savedDraft.acroValues,
       overlays: savedDraft.overlays,
+      deletedFields: savedDraft.deletedFields ?? [],
     });
     showToast("success", `Resumed "${savedDraft.fileName}"`);
   }, [savedDraft, loadDocumentFromBytes, showToast]);
@@ -267,11 +279,12 @@ export function PdfWorkbench() {
         pdfBytes,
         acroValues,
         overlays,
+        deletedFields,
       });
       setSaveStatus("saved");
     }, 800);
     return () => clearTimeout(timer);
-  }, [pdfBytes, docMeta, acroValues, overlays]);
+  }, [pdfBytes, docMeta, acroValues, overlays, deletedFields]);
 
   // History updates
   const updateState = useCallback(
@@ -279,7 +292,12 @@ export function PdfWorkbench() {
       updater: (prev: {
         acroValues: AcroFieldValues;
         overlays: PageOverlay[];
-      }) => { acroValues: AcroFieldValues; overlays: PageOverlay[] },
+        deletedFields?: string[];
+      }) => {
+        acroValues: AcroFieldValues;
+        overlays: PageOverlay[];
+        deletedFields?: string[];
+      },
       commitHistory = true
     ) => {
       setHistory((prev) => {
@@ -361,6 +379,21 @@ export function PdfWorkbench() {
           color: "#0f172a",
           strokeWidth: 2.2,
         };
+      } else if (activeTool === "whiteout") {
+        const w = Math.min(0.28, 160 / pageMeta.visualWidth);
+        const h = Math.min(0.06, 24 / pageMeta.visualHeight);
+        newOverlay = {
+          id,
+          type: "whiteout",
+          pageIndex,
+          rect: {
+            x: Math.max(0, Math.min(1 - w, normX - w / 2)),
+            y: Math.max(0, Math.min(1 - h, normY - h / 2)),
+            width: w,
+            height: h,
+          },
+          color: "#ffffff",
+        };
       } else if (activeTool === "signature" && pendingSignature) {
         const w = Math.min(0.32, 165 / pageMeta.visualWidth);
         const h = Math.min(0.14, 58 / pageMeta.visualHeight);
@@ -392,6 +425,91 @@ export function PdfWorkbench() {
       setActiveTool("select");
     },
     [activeTool, docMeta, pendingSignature, updateState]
+  );
+
+  const handlePlaceRectOverlay = useCallback(
+    (pageIndex: number, rect: NormalizedRect) => {
+      const id = `ov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const newOverlay: PageOverlay = {
+        id,
+        type: "whiteout",
+        pageIndex,
+        rect,
+        color: "#ffffff",
+      };
+      updateState(
+        (prev) => ({
+          ...prev,
+          overlays: [...prev.overlays, newOverlay],
+        }),
+        true
+      );
+      setSelectedOverlayId(id);
+      setActiveTool("select");
+    },
+    [updateState]
+  );
+
+  const handleTypeOverWhiteout = useCallback(
+    (whiteoutOverlay: PageOverlay) => {
+      const id = `ov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const textOverlay: PageOverlay = {
+        id,
+        type: "text",
+        pageIndex: whiteoutOverlay.pageIndex,
+        rect: {
+          ...whiteoutOverlay.rect,
+          height: Math.max(whiteoutOverlay.rect.height, 0.03),
+        },
+        text: "Text",
+        fontSize: 11,
+        fontFamily: "sans",
+        bold: false,
+        color: "#0f172a",
+        align: "left",
+        whiteBackground: false,
+      };
+      updateState(
+        (prev) => ({
+          ...prev,
+          overlays: [...prev.overlays, textOverlay],
+        }),
+        true
+      );
+      setSelectedOverlayId(id);
+    },
+    [updateState]
+  );
+
+  const handleDeleteAcroField = useCallback(
+    (fieldName: string) => {
+      updateState(
+        (prev) => ({
+          ...prev,
+          deletedFields: Array.from(
+            new Set([...(prev.deletedFields ?? []), fieldName])
+          ),
+        }),
+        true
+      );
+      if (activeFieldName === fieldName) setActiveFieldName(null);
+    },
+    [activeFieldName, updateState]
+  );
+
+  const handleRestoreAcroField = useCallback(
+    (fieldName: string) => {
+      updateState(
+        (prev) => ({
+          ...prev,
+          deletedFields: (prev.deletedFields ?? []).filter(
+            (name) => name !== fieldName
+          ),
+        }),
+        true
+      );
+    },
+    [updateState]
   );
 
   const handleUpdateOverlay = useCallback(
@@ -538,13 +656,27 @@ export function PdfWorkbench() {
   // Validation & progress
   const validationIssues = useMemo(() => {
     if (!docMeta) return [];
-    return validateFormBeforeExport(docMeta.fields, acroValues, overlays);
-  }, [docMeta, acroValues, overlays]);
+    return validateFormBeforeExport(
+      docMeta.fields,
+      acroValues,
+      overlays,
+      deletedFields
+    );
+  }, [docMeta, acroValues, overlays, deletedFields]);
+
+  const activeFieldCount = useMemo(() => {
+    if (!docMeta) return 0;
+    const del = new Set(deletedFields);
+    return docMeta.fields.filter((f) => !del.has(f.name)).length;
+  }, [docMeta, deletedFields]);
 
   const filledFieldCount = useMemo(() => {
     if (!docMeta) return 0;
-    return docMeta.fields.filter((f) => isAcroFieldFilled(f, acroValues)).length;
-  }, [docMeta, acroValues]);
+    const del = new Set(deletedFields);
+    return docMeta.fields.filter(
+      (f) => !del.has(f.name) && isAcroFieldFilled(f, acroValues)
+    ).length;
+  }, [docMeta, acroValues, deletedFields]);
 
   // Group fields by page for fast rendering
   const fieldsByPage = useMemo(() => {
@@ -577,7 +709,9 @@ export function PdfWorkbench() {
           docMeta.pages,
           acroValues,
           overlays,
-          options
+          options,
+          undefined,
+          deletedFields
         );
         if (result.warnings.length > 0) {
           setExportWarnings(result.warnings);
@@ -591,7 +725,7 @@ export function PdfWorkbench() {
         setIsExporting(false);
       }
     },
-    [pdfBytes, docMeta, acroValues, overlays, showToast]
+    [pdfBytes, docMeta, acroValues, overlays, deletedFields, showToast]
   );
 
   const handleDownloadPdf = useCallback(
@@ -646,7 +780,8 @@ export function PdfWorkbench() {
       docMeta.fileName,
       docMeta.fingerprint,
       acroValues,
-      overlays
+      overlays,
+      deletedFields
     );
     const blob = new Blob([json], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -658,7 +793,7 @@ export function PdfWorkbench() {
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 4000);
     showToast("success", "Exported form answers as JSON.");
-  }, [docMeta, acroValues, overlays, showToast]);
+  }, [docMeta, acroValues, overlays, deletedFields, showToast]);
 
   const handleImportJson = useCallback(
     async (file: File) => {
@@ -676,6 +811,7 @@ export function PdfWorkbench() {
             ...profile.acroValues,
           },
           overlays: profile.overlays,
+          deletedFields: profile.deletedFields ?? [],
         }),
         true
       );
@@ -903,9 +1039,9 @@ export function PdfWorkbench() {
               <span>
                 {docMeta.pageCount} {docMeta.pageCount === 1 ? "page" : "pages"}
               </span>
-              {docMeta.fields.length > 0 && (
+              {activeFieldCount > 0 && (
                 <span>
-                  • {filledFieldCount}/{docMeta.fields.length} fields filled
+                  • {filledFieldCount}/{activeFieldCount} fields filled
                 </span>
               )}
               {saveStatus === "saved" && (
@@ -949,6 +1085,12 @@ export function PdfWorkbench() {
             onClick={() => setActiveTool("cross")}
             icon={<X className="h-3.5 w-3.5" />}
             label="Cross"
+          />
+          <ToolButton
+            active={activeTool === "whiteout"}
+            onClick={() => setActiveTool("whiteout")}
+            icon={<Eraser className="h-3.5 w-3.5" />}
+            label="Erase"
           />
           <ToolButton
             active={activeTool === "signature"}
@@ -1052,7 +1194,7 @@ export function PdfWorkbench() {
             onClick={() => setIsMobileInspectorOpen((v) => !v)}
             className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 md:hidden"
           >
-            Fields ({filledFieldCount}/{docMeta.fields.length})
+            Fields ({filledFieldCount}/{activeFieldCount})
           </button>
 
           <button
@@ -1077,6 +1219,8 @@ export function PdfWorkbench() {
           <span>
             {activeTool === "signature"
               ? "Click anywhere on the PDF page to place your signature."
+              : activeTool === "whiteout"
+              ? "Click or drag across any text, box, or old field to erase / whiteout it."
               : `Click anywhere on the PDF page to place a ${activeTool}.`}
           </span>
           <button
@@ -1148,6 +1292,7 @@ export function PdfWorkbench() {
                 pageMeta={pageMeta}
                 scale={scale}
                 fieldsOnPage={fieldsByPage.get(pageMeta.pageIndex) ?? []}
+                deletedFields={deletedFields}
                 acroValues={acroValues}
                 overlays={overlays.filter(
                   (o) => o.pageIndex === pageMeta.pageIndex
@@ -1166,6 +1311,7 @@ export function PdfWorkbench() {
                 }}
                 onChangeAcroField={handleChangeAcroField}
                 onPlaceOverlayAt={handlePlaceOverlayAt}
+                onPlaceRectOverlay={handlePlaceRectOverlay}
                 onSelectOverlay={(id) => {
                   setSelectedOverlayId(id);
                   if (id) setActiveFieldName(null);
@@ -1173,6 +1319,7 @@ export function PdfWorkbench() {
                 onUpdateOverlay={handleUpdateOverlay}
                 onDuplicateOverlay={handleDuplicateOverlay}
                 onDeleteOverlay={handleDeleteOverlay}
+                onTypeOver={handleTypeOverWhiteout}
                 registerPageRef={(idx, el) => {
                   if (el) pageRefs.current.set(idx, el);
                   else pageRefs.current.delete(idx);
@@ -1190,6 +1337,7 @@ export function PdfWorkbench() {
         <div className="hidden md:flex">
           <FieldInspector
             fields={docMeta.fields}
+            deletedFields={deletedFields}
             acroValues={acroValues}
             overlays={overlays}
             issues={validationIssues}
@@ -1197,6 +1345,8 @@ export function PdfWorkbench() {
             selectedOverlayId={selectedOverlayId}
             onJumpToField={handleJumpToField}
             onChangeAcroField={handleChangeAcroField}
+            onDeleteAcroField={handleDeleteAcroField}
+            onRestoreAcroField={handleRestoreAcroField}
             onSelectOverlay={(id, pageIndex) => {
               setSelectedOverlayId(id);
               setActiveFieldName(null);
@@ -1229,6 +1379,7 @@ export function PdfWorkbench() {
               <div className="min-h-0 flex-1">
                 <FieldInspector
                   fields={docMeta.fields}
+                  deletedFields={deletedFields}
                   acroValues={acroValues}
                   overlays={overlays}
                   issues={validationIssues}
@@ -1239,6 +1390,8 @@ export function PdfWorkbench() {
                     handleJumpToField(name, pageIdx);
                   }}
                   onChangeAcroField={handleChangeAcroField}
+                  onDeleteAcroField={handleDeleteAcroField}
+                  onRestoreAcroField={handleRestoreAcroField}
                   onSelectOverlay={(id, pageIndex) => {
                     setIsMobileInspectorOpen(false);
                     setSelectedOverlayId(id);
@@ -1287,7 +1440,7 @@ export function PdfWorkbench() {
         defaultFileName={defaultExportName}
         issues={validationIssues}
         filledCount={filledFieldCount}
-        totalFields={docMeta.fields.length}
+        totalFields={activeFieldCount}
         overlayCount={overlays.length}
         isExporting={isExporting}
         exportWarnings={exportWarnings}

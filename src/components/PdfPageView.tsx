@@ -18,7 +18,8 @@ export type ActiveTool =
   | "date"
   | "checkmark"
   | "cross"
-  | "signature";
+  | "signature"
+  | "whiteout";
 
 interface PdfPageViewProps {
   pdfProxy: PDFDocumentProxy;
@@ -28,6 +29,7 @@ interface PdfPageViewProps {
     field: AcroFormFieldInfo;
     widget: AcroFormFieldInfo["widgets"][number];
   }>;
+  deletedFields: string[];
   acroValues: AcroFieldValues;
   overlays: PageOverlay[];
   activeTool: ActiveTool;
@@ -41,10 +43,12 @@ interface PdfPageViewProps {
     commitHistory?: boolean
   ) => void;
   onPlaceOverlayAt: (pageIndex: number, normX: number, normY: number) => void;
+  onPlaceRectOverlay: (pageIndex: number, rect: NormalizedRect) => void;
   onSelectOverlay: (id: string | null) => void;
   onUpdateOverlay: (updated: PageOverlay, commitHistory?: boolean) => void;
   onDuplicateOverlay: (overlay: PageOverlay) => void;
   onDeleteOverlay: (id: string) => void;
+  onTypeOver: (overlay: PageOverlay) => void;
   registerPageRef: (pageIndex: number, el: HTMLDivElement | null) => void;
   registerFieldInputRef: (fieldName: string, el: HTMLElement | null) => void;
 }
@@ -54,6 +58,7 @@ export function PdfPageView({
   pageMeta,
   scale,
   fieldsOnPage,
+  deletedFields,
   acroValues,
   overlays,
   activeTool,
@@ -63,10 +68,12 @@ export function PdfPageView({
   onFocusField,
   onChangeAcroField,
   onPlaceOverlayAt,
+  onPlaceRectOverlay,
   onSelectOverlay,
   onUpdateOverlay,
   onDuplicateOverlay,
   onDeleteOverlay,
+  onTypeOver,
   registerPageRef,
   registerFieldInputRef,
 }: PdfPageViewProps) {
@@ -74,6 +81,7 @@ export function PdfPageView({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [isNearViewport, setIsNearViewport] = useState(pageMeta.pageIndex < 3);
   const [renderError, setRenderError] = useState<string | null>(null);
+  const [drawBoxPreview, setDrawBoxPreview] = useState<NormalizedRect | null>(null);
 
   const pageWidthPx = Math.round(pageMeta.visualWidth * scale);
   const pageHeightPx = Math.round(pageMeta.visualHeight * scale);
@@ -154,7 +162,45 @@ export function PdfPageView({
     };
   }, [pdfProxy, pageMeta.pageIndex, scale, isNearViewport]);
 
+  const handleSurfacePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (activeTool !== "whiteout") return;
+    if (e.target !== e.currentTarget) return;
+    e.preventDefault();
+    const surface = e.currentTarget;
+    const rect = surface.getBoundingClientRect();
+    const startX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+    const startY = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+    let currentRect: NormalizedRect = { x: startX, y: startY, width: 0, height: 0 };
+
+    const handleMove = (mv: PointerEvent) => {
+      const curX = Math.max(0, Math.min(1, (mv.clientX - rect.left) / rect.width));
+      const curY = Math.max(0, Math.min(1, (mv.clientY - rect.top) / rect.height));
+      currentRect = {
+        x: Math.min(startX, curX),
+        y: Math.min(startY, curY),
+        width: Math.abs(curX - startX),
+        height: Math.abs(curY - startY),
+      };
+      setDrawBoxPreview(currentRect);
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      setDrawBoxPreview(null);
+      if (currentRect.width * rect.width > 8 && currentRect.height * rect.height > 8) {
+        onPlaceRectOverlay(pageMeta.pageIndex, currentRect);
+      } else {
+        onPlaceOverlayAt(pageMeta.pageIndex, startX, startY);
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
+
   const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (activeTool === "whiteout") return;
     if (e.target !== e.currentTarget && activeTool === "select") {
       return;
     }
@@ -179,9 +225,15 @@ export function PdfPageView({
       ? "cursor-text"
       : activeTool === "checkmark" ||
         activeTool === "cross" ||
+        activeTool === "whiteout" ||
         (activeTool === "signature" && pendingSignature)
       ? "cursor-crosshair"
       : "cursor-default";
+
+  const deletedSet = new Set(deletedFields);
+  const visibleFieldsOnPage = fieldsOnPage.filter(
+    ({ field }) => !deletedSet.has(field.name)
+  );
 
   const widgetStyle = (r: NormalizedRect): React.CSSProperties => ({
     left: `${r.x * 100}%`,
@@ -220,11 +272,20 @@ export function PdfPageView({
 
         {/* Interactive Overlay Surface */}
         <div
+          onPointerDown={handleSurfacePointerDown}
           onClick={handleSurfaceClick}
           className={`absolute inset-0 ${placementCursor}`}
         >
+          {/* Drag-to-erase live preview */}
+          {drawBoxPreview && (
+            <div
+              style={widgetStyle(drawBoxPreview)}
+              className="pointer-events-none absolute z-30 border-2 border-dashed border-blue-600 bg-white/85"
+            />
+          )}
+
           {/* AcroForm Widgets */}
-          {fieldsOnPage.map(({ field, widget }, idx) => {
+          {visibleFieldsOnPage.map(({ field, widget }, idx) => {
             const val = acroValues[field.name];
             const isActive = activeFieldName === field.name;
             const boxW = widget.rect.width * pageWidthPx;
@@ -235,7 +296,7 @@ export function PdfPageView({
               ? Math.max(9, 10.5 * scale)
               : Math.min(15 * scale, Math.max(8, boxH * 0.62));
 
-            const isFirstWidget = idx === fieldsOnPage.findIndex((x) => x.field.name === field.name);
+            const isFirstWidget = idx === visibleFieldsOnPage.findIndex((x) => x.field.name === field.name);
 
             if (field.type === "text") {
               const strVal = typeof val === "string" ? val : "";
@@ -487,6 +548,7 @@ export function PdfPageView({
               onUpdate={onUpdateOverlay}
               onDuplicate={onDuplicateOverlay}
               onDelete={onDeleteOverlay}
+              onTypeOver={onTypeOver}
             />
           ))}
         </div>

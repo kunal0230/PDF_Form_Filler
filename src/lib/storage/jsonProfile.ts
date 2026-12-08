@@ -7,13 +7,15 @@ export interface FormDataProfile {
   exportedAt: string;
   acroValues: AcroFieldValues;
   overlays: PageOverlay[];
+  deletedFields?: string[];
 }
 
 export function serializeFormProfile(
   fileName: string,
   fingerprint: string,
   acroValues: AcroFieldValues,
-  overlays: PageOverlay[]
+  overlays: PageOverlay[],
+  deletedFields: string[] = []
 ): string {
   const payload: FormDataProfile = {
     version: 1,
@@ -22,6 +24,7 @@ export function serializeFormProfile(
     exportedAt: new Date().toISOString(),
     acroValues,
     overlays,
+    deletedFields,
   };
   return JSON.stringify(payload, null, 2);
 }
@@ -63,6 +66,9 @@ export function parseFormProfile(
         exportedAt: typeof parsed.exportedAt === "string" ? parsed.exportedAt : "",
         acroValues: parsed.acroValues as AcroFieldValues,
         overlays: sanitizedOverlays,
+        deletedFields: Array.isArray(parsed.deletedFields)
+          ? parsed.deletedFields.filter((x: unknown): x is string => typeof x === "string")
+          : [],
       },
     };
   } catch {

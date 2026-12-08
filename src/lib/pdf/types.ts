@@ -45,7 +45,13 @@ export type AcroFieldValue = string | boolean | string[] | null;
 
 export type AcroFieldValues = Record<string, AcroFieldValue>;
 
-export type OverlayType = "text" | "checkmark" | "cross" | "signature" | "date";
+export type OverlayType =
+  | "text"
+  | "checkmark"
+  | "cross"
+  | "signature"
+  | "date"
+  | "whiteout";
 
 export type OverlayFontFamily = "sans" | "serif" | "mono";
 
@@ -80,7 +86,16 @@ export interface SignatureOverlay extends BaseOverlay {
   label?: string;
 }
 
-export type PageOverlay = TextOverlay | MarkOverlay | SignatureOverlay;
+export interface WhiteoutOverlay extends BaseOverlay {
+  type: "whiteout";
+  color: string; // e.g. "#ffffff" or "#0f172a" for redaction
+}
+
+export type PageOverlay =
+  | TextOverlay
+  | MarkOverlay
+  | SignatureOverlay
+  | WhiteoutOverlay;
 
 export interface PdfPageMeta {
   pageIndex: number;

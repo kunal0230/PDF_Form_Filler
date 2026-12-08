@@ -3,6 +3,7 @@ import type { AcroFieldValues, PageOverlay } from "../pdf/types";
 export interface FormSnapshot {
   acroValues: AcroFieldValues;
   overlays: PageOverlay[];
+  deletedFields?: string[];
 }
 
 export interface HistoryState {

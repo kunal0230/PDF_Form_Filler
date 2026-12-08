@@ -26,11 +26,14 @@ export function isAcroFieldFilled(
 export function validateFormBeforeExport(
   fields: AcroFormFieldInfo[],
   values: AcroFieldValues,
-  overlays: PageOverlay[]
+  overlays: PageOverlay[],
+  deletedFields: string[] = []
 ): ValidationIssue[] {
+  const deletedSet = new Set(deletedFields);
   const issues: ValidationIssue[] = [];
 
   for (const field of fields) {
+    if (deletedSet.has(field.name)) continue;
     const firstPage = field.widgets[0]?.pageIndex ?? 0;
     const val = values[field.name];
 

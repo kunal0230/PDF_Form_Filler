@@ -7,6 +7,7 @@ export interface SavedDraft {
   pdfBytes: Uint8Array;
   acroValues: AcroFieldValues;
   overlays: PageOverlay[];
+  deletedFields?: string[];
   savedAt: number;
 }
 

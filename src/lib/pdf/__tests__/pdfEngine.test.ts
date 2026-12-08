@@ -241,6 +241,80 @@ describe("AcroForm Inspection, Filling, Unicode & Flattening", () => {
     expect(flatReinspected.fields.length).toBe(0);
   });
 
+  it("exports whiteout erase boxes on flat PDFs with no AcroForm fields and deletes AcroForm fields when requested", async () => {
+    // 1. Flat PDF with zero AcroForm fields
+    const flatPdf = await PDFDocument.create();
+    const page = flatPdf.addPage([612, 792]);
+    page.drawText("Old printed text to erase", { x: 72, y: 700, size: 14 });
+    const flatBytes = new Uint8Array(await flatPdf.save());
+    const loadedFlat = await inspectPdfDocument(flatBytes, "flat.pdf");
+    expect(loadedFlat.fields.length).toBe(0);
+
+    const flatOverlays: PageOverlay[] = [
+      {
+        id: "wo-1",
+        type: "whiteout",
+        pageIndex: 0,
+        rect: { x: 0.1, y: 0.08, width: 0.4, height: 0.05 },
+        color: "#ffffff",
+      },
+      {
+        id: "txt-over",
+        type: "text",
+        pageIndex: 0,
+        rect: { x: 0.1, y: 0.08, width: 0.4, height: 0.05 },
+        text: "New replacement text",
+        fontSize: 12,
+        fontFamily: "sans",
+        bold: false,
+        color: "#0f172a",
+        align: "left",
+        whiteBackground: false,
+      },
+    ];
+
+    const flatExport = await exportFilledPdf(
+      flatBytes,
+      loadedFlat.pages,
+      {},
+      flatOverlays,
+      { flatten: true, fileName: "flat-erased.pdf" },
+      { fontBytes: FONT_BUNDLE }
+    );
+    expect(flatExport.bytes.byteLength).toBeGreaterThan(500);
+
+    // 2. Interactive PDF with deleted AcroForm field
+    const sampleBytes = await generateSampleInteractiveForm();
+    const loadedSample = await inspectPdfDocument(sampleBytes, "sample.pdf");
+    const issuesAfterDelete = validateFormBeforeExport(
+      loadedSample.fields,
+      loadedSample.initialValues,
+      [],
+      ["Full_Legal_Name"]
+    );
+    expect(
+      issuesAfterDelete.some((i) => i.fieldName === "Full_Legal_Name")
+    ).toBe(false);
+
+    const deletedExport = await exportFilledPdf(
+      sampleBytes,
+      loadedSample.pages,
+      loadedSample.initialValues,
+      [],
+      { flatten: false, fileName: "deleted-field.pdf" },
+      { fontBytes: FONT_BUNDLE },
+      ["Full_Legal_Name"]
+    );
+    const reinspected = await inspectPdfDocument(
+      deletedExport.bytes,
+      "deleted-field.pdf"
+    );
+    expect(
+      reinspected.fields.some((f) => f.name === "Full_Legal_Name")
+    ).toBe(false);
+    expect(reinspected.fields.length).toBe(loadedSample.fields.length - 1);
+  });
+
   it("handles unsupported emoji characters gracefully without throwing", async () => {
     const sampleBytes = await generateSampleInteractiveForm();
     const loaded = await inspectPdfDocument(sampleBytes, "sample.pdf");

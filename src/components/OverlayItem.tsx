@@ -24,6 +24,7 @@ interface OverlayItemProps {
   onUpdate: (updated: PageOverlay, commitHistory?: boolean) => void;
   onDuplicate: (overlay: PageOverlay) => void;
   onDelete: (id: string) => void;
+  onTypeOver?: (overlay: PageOverlay) => void;
 }
 
 const FONT_FAMILY_CSS: Record<OverlayFontFamily, string> = {
@@ -33,6 +34,12 @@ const FONT_FAMILY_CSS: Record<OverlayFontFamily, string> = {
 };
 
 const TEXT_COLORS = ["#0f172a", "#1e3a8a", "#b91c1c", "#15803d"];
+const WHITEOUT_COLORS = [
+  { label: "Paper White", hex: "#ffffff" },
+  { label: "Off-White", hex: "#f8fafc" },
+  { label: "Cream", hex: "#fefce8" },
+  { label: "Redact Black", hex: "#0f172a" },
+];
 
 export function OverlayItem({
   overlay,
@@ -44,6 +51,7 @@ export function OverlayItem({
   onUpdate,
   onDuplicate,
   onDelete,
+  onTypeOver,
 }: OverlayItemProps) {
   const [editing, setEditing] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -165,6 +173,8 @@ export function OverlayItem({
       className={`group absolute select-none ${
         selected
           ? "z-30 ring-2 ring-blue-600 ring-offset-1"
+          : overlay.type === "whiteout"
+          ? "z-15 hover:ring-1 hover:ring-blue-400/80"
           : "z-20 hover:ring-1 hover:ring-blue-400/80"
       } ${isEditing ? "cursor-text" : "cursor-move"}`}
     >
@@ -293,6 +303,41 @@ export function OverlayItem({
             </>
           )}
 
+          {overlay.type === "whiteout" && (
+            <>
+              <div className="flex items-center gap-1 px-0.5">
+                {WHITEOUT_COLORS.map((c) => (
+                  <button
+                    key={c.hex}
+                    type="button"
+                    onClick={() => onUpdate({ ...overlay, color: c.hex }, true)}
+                    className={`h-4 w-4 rounded-full border ${
+                      overlay.color === c.hex
+                        ? "border-blue-600 ring-1 ring-blue-500"
+                        : "border-slate-300"
+                    }`}
+                    style={{ backgroundColor: c.hex }}
+                    title={c.label}
+                  />
+                ))}
+              </div>
+              {onTypeOver && (
+                <>
+                  <div className="mx-0.5 h-4 w-px bg-slate-200" />
+                  <button
+                    type="button"
+                    onClick={() => onTypeOver(overlay)}
+                    className="rounded px-1.5 py-0.5 text-[11px] font-medium text-blue-700 hover:bg-blue-50"
+                    title="Add a text box directly over this erased area"
+                  >
+                    + Type Over
+                  </button>
+                </>
+              )}
+              <div className="mx-0.5 h-4 w-px bg-slate-200" />
+            </>
+          )}
+
           <button
             type="button"
             onClick={() => onDuplicate(overlay)}
@@ -399,6 +444,14 @@ export function OverlayItem({
             </>
           )}
         </svg>
+      )}
+
+      {overlay.type === "whiteout" && (
+        <div
+          className="h-full w-full border border-dashed border-slate-300/60 group-hover:border-blue-400/80"
+          style={{ backgroundColor: overlay.color || "#ffffff" }}
+          title="Whiteout / Erase box (exports as solid borderless fill)"
+        />
       )}
 
       {overlay.type === "signature" && (

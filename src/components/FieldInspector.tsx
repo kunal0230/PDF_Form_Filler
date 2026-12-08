@@ -9,6 +9,7 @@ import {
   CircleDot,
   FileText,
   Layers,
+  RotateCcw,
   Search,
   Trash2,
   Type,
@@ -24,6 +25,7 @@ import type {
 
 interface FieldInspectorProps {
   fields: AcroFormFieldInfo[];
+  deletedFields: string[];
   acroValues: AcroFieldValues;
   overlays: PageOverlay[];
   issues: ValidationIssue[];
@@ -35,6 +37,8 @@ interface FieldInspectorProps {
     value: AcroFieldValue,
     commitHistory?: boolean
   ) => void;
+  onDeleteAcroField: (fieldName: string) => void;
+  onRestoreAcroField: (fieldName: string) => void;
   onSelectOverlay: (id: string, pageIndex: number) => void;
   onDeleteOverlay: (id: string) => void;
 }
@@ -43,6 +47,7 @@ type FilterMode = "all" | "unfilled" | "required";
 
 export function FieldInspector({
   fields,
+  deletedFields,
   acroValues,
   overlays,
   issues,
@@ -50,6 +55,8 @@ export function FieldInspector({
   selectedOverlayId,
   onJumpToField,
   onChangeAcroField,
+  onDeleteAcroField,
+  onRestoreAcroField,
   onSelectOverlay,
   onDeleteOverlay,
 }: FieldInspectorProps) {
@@ -57,9 +64,15 @@ export function FieldInspector({
   const [filter, setFilter] = useState<FilterMode>("all");
   const [tab, setTab] = useState<"fields" | "overlays">("fields");
 
+  const deletedSet = useMemo(() => new Set(deletedFields), [deletedFields]);
+  const activeFields = useMemo(
+    () => fields.filter((f) => !deletedSet.has(f.name)),
+    [fields, deletedSet]
+  );
+
   const filteredFields = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return fields.filter((f) => {
+    return activeFields.filter((f) => {
       if (filter === "required" && !f.required) return false;
       if (filter === "unfilled" && isAcroFieldFilled(f, acroValues)) return false;
       if (!q) return true;
@@ -67,11 +80,11 @@ export function FieldInspector({
         f.label.toLowerCase().includes(q) || f.name.toLowerCase().includes(q)
       );
     });
-  }, [fields, acroValues, filter, query]);
+  }, [activeFields, acroValues, filter, query]);
 
   const filledCount = useMemo(
-    () => fields.filter((f) => isAcroFieldFilled(f, acroValues)).length,
-    [fields, acroValues]
+    () => activeFields.filter((f) => isAcroFieldFilled(f, acroValues)).length,
+    [activeFields, acroValues]
   );
 
   const errorCount = issues.filter((i) => i.severity === "error").length;
@@ -105,7 +118,7 @@ export function FieldInspector({
           }`}
         >
           <FileText className="h-3.5 w-3.5" />
-          Form Fields ({filledCount}/{fields.length})
+          Form Fields ({filledCount}/{activeFields.length})
         </button>
         <button
           type="button"
@@ -153,18 +166,20 @@ export function FieldInspector({
           </div>
 
           <div className="flex-1 space-y-2 overflow-y-auto p-3">
-            {fields.length === 0 ? (
+            {activeFields.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 p-4 text-center">
                 <p className="text-xs font-medium text-slate-700">
                   No fillable AcroForm fields detected
                 </p>
                 <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-                  This appears to be a flat or scanned PDF. Use the{" "}
+                  This appears to be a flat or scanned PDF. Use{" "}
+                  <span className="font-semibold text-slate-700">Erase</span> to
+                  whiteout or cover existing fields/text, and{" "}
                   <span className="font-semibold text-slate-700">Text</span>,{" "}
                   <span className="font-semibold text-slate-700">Date</span>,{" "}
-                  <span className="font-semibold text-slate-700">Checkmark</span>, and{" "}
+                  <span className="font-semibold text-slate-700">Checkmark</span>, or{" "}
                   <span className="font-semibold text-slate-700">Signature</span>{" "}
-                  tools in the top bar to fill directly on any page.
+                  to fill anywhere on the page.
                 </p>
               </div>
             ) : filteredFields.length === 0 ? (
@@ -208,9 +223,23 @@ export function FieldInspector({
                           </span>
                         )}
                       </div>
-                      <span className="shrink-0 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                        P{pageIndex + 1}
-                      </span>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
+                          P{pageIndex + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onDeleteAcroField(field.name);
+                          }}
+                          className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          title="Delete this form field"
+                          aria-label={`Delete field ${field.label}`}
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
 
                     <div onClick={(e) => e.stopPropagation()}>
@@ -332,6 +361,35 @@ export function FieldInspector({
                   </div>
                 );
               })
+            )}
+
+            {deletedFields.length > 0 && (
+              <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                <div className="mb-1.5 text-[11px] font-semibold text-slate-600">
+                  Deleted Fields ({deletedFields.length})
+                </div>
+                <div className="space-y-1">
+                  {deletedFields.map((name) => {
+                    const f = fields.find((x) => x.name === name);
+                    return (
+                      <div
+                        key={name}
+                        className="flex items-center justify-between gap-2 text-[11px] text-slate-600"
+                      >
+                        <span className="truncate">{f?.label ?? name}</span>
+                        <button
+                          type="button"
+                          onClick={() => onRestoreAcroField(name)}
+                          className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 font-medium text-blue-600 hover:bg-blue-50"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Restore
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             )}
           </div>
         </>
