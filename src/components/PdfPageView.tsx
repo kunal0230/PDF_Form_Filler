@@ -291,10 +291,10 @@ export function PdfPageView({
             const boxW = widget.rect.width * pageWidthPx;
             const boxH = widget.rect.height * pageHeightPx;
             const fontPx = field.fontSize
-              ? Math.max(8, field.fontSize * scale)
+              ? Math.max(3, field.fontSize * scale)
               : field.multiline
-              ? Math.max(9, 10.5 * scale)
-              : Math.min(15 * scale, Math.max(8, boxH * 0.62));
+              ? Math.max(6, 10.5 * scale)
+              : Math.min(15 * scale, Math.max(4, boxH * 0.62));
 
             const isFirstWidget = idx === visibleFieldsOnPage.findIndex((x) => x.field.name === field.name);
 

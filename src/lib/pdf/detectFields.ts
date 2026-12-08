@@ -510,7 +510,7 @@ export async function detectFieldsOnPage(
     const isDateLabel =
       cand.label !== undefined && /\bdate\b/i.test(cand.label);
     const fontSize = Math.max(
-      9,
+      5,
       Math.min(
         12,
         Math.round(cand.rect.height * pageMeta.visualHeight * 0.56)

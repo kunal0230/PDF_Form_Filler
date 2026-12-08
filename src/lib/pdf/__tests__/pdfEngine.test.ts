@@ -265,7 +265,7 @@ describe("AcroForm Inspection, Filling, Unicode & Flattening", () => {
         pageIndex: 0,
         rect: { x: 0.1, y: 0.08, width: 0.4, height: 0.05 },
         text: "New replacement text",
-        fontSize: 12,
+        fontSize: 4.5,
         fontFamily: "sans",
         bold: false,
         color: "#0f172a",

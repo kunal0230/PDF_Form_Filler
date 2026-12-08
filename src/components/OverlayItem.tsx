@@ -147,7 +147,7 @@ export function OverlayItem({
   };
 
   const isTextLike = overlay.type === "text" || overlay.type === "date";
-  const fontSizePx = isTextLike ? Math.max(8, overlay.fontSize * scale) : 14;
+  const fontSizePx = isTextLike ? Math.max(2, overlay.fontSize * scale) : 14;
 
   const updateTextOverlay = (patch: Partial<TextOverlay>, commit = true) => {
     if (!isTextLike) return;
@@ -201,26 +201,52 @@ export function OverlayItem({
             <>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const step = overlay.fontSize <= 8 ? 0.5 : 1;
                   updateTextOverlay({
-                    fontSize: Math.max(7, overlay.fontSize - 1),
-                  })
-                }
+                    fontSize: Math.max(2, Number((overlay.fontSize - step).toFixed(1))),
+                  });
+                }}
                 className="rounded p-1 text-slate-600 hover:bg-slate-100"
-                title="Decrease font size"
+                title="Decrease font size (min 2pt)"
               >
                 <Minus className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-7 text-center text-[11px] font-medium text-slate-700">
-                {overlay.fontSize}pt
-              </span>
+              <label className="flex items-center gap-0.5 text-[11px] font-medium text-slate-700">
+                <input
+                  type="number"
+                  min={2}
+                  max={72}
+                  step={0.5}
+                  value={overlay.fontSize}
+                  aria-label="Font size in points"
+                  onChange={(e) => {
+                    const parsed = parseFloat(e.target.value);
+                    if (!Number.isNaN(parsed)) {
+                      updateTextOverlay(
+                        { fontSize: Math.max(2, Math.min(72, parsed)) },
+                        false
+                      );
+                    }
+                  }}
+                  onBlur={() =>
+                    updateTextOverlay(
+                      { fontSize: Math.max(2, Math.min(72, overlay.fontSize)) },
+                      true
+                    )
+                  }
+                  className="w-10 rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-center text-[11px] font-medium text-slate-800 outline-none focus:border-blue-500 focus:bg-white"
+                />
+                <span>pt</span>
+              </label>
               <button
                 type="button"
-                onClick={() =>
+                onClick={() => {
+                  const step = overlay.fontSize < 8 ? 0.5 : 1;
                   updateTextOverlay({
-                    fontSize: Math.min(48, overlay.fontSize + 1),
-                  })
-                }
+                    fontSize: Math.min(72, Number((overlay.fontSize + step).toFixed(1))),
+                  });
+                }}
                 className="rounded p-1 text-slate-600 hover:bg-slate-100"
                 title="Increase font size"
               >

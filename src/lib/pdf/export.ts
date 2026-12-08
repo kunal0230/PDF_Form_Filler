@@ -336,7 +336,7 @@ export async function exportFilledPdf(
       );
       const padX = Math.min(4, vw * 0.08);
       const padY = Math.min(3, vh * 0.12);
-      const fontSize = Math.max(6, Math.min(72, overlay.fontSize));
+      const fontSize = Math.max(2, Math.min(72, overlay.fontSize));
       const lineHeight = fontSize * 1.2;
       const lines = wrapTextLines(sanitized.text, font, fontSize, vw - padX * 2);
       const { r, g, b } = hexToRgbComponents(overlay.color);
