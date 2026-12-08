@@ -1,0 +1,1328 @@
+"use client";
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  CheckCircle2,
+  Clock,
+  FileCode2,
+  FilePlus2,
+  FileUp,
+  FolderOpen,
+  MousePointer,
+  PenTool,
+  Redo2,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Type,
+  Undo2,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import { exportFilledPdf } from "@/lib/pdf/export";
+import { inspectPdfDocument, PdfLoadError } from "@/lib/pdf/load";
+import { generateSampleInteractiveForm } from "@/lib/pdf/samplePdf";
+import type {
+  AcroFieldValue,
+  AcroFieldValues,
+  LoadedPdfDocument,
+  PageOverlay,
+  ValidationIssue,
+} from "@/lib/pdf/types";
+import { isAcroFieldFilled, validateFormBeforeExport } from "@/lib/pdf/validation";
+import {
+  clearActiveDraft,
+  loadActiveDraft,
+  saveActiveDraft,
+  type SavedDraft,
+} from "@/lib/storage/drafts";
+import {
+  createInitialHistory,
+  pushSnapshot,
+  redoSnapshot,
+  undoSnapshot,
+  type HistoryState,
+} from "@/lib/storage/history";
+import {
+  parseFormProfile,
+  serializeFormProfile,
+} from "@/lib/storage/jsonProfile";
+import { ExportModal } from "./ExportModal";
+import { FieldInspector } from "./FieldInspector";
+import { PdfPageView, type ActiveTool } from "./PdfPageView";
+import { SignatureModal } from "./SignatureModal";
+
+function formatTodayIso(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const d = String(now.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function PdfWorkbench() {
+  const [pdfBytes, setPdfBytes] = useState<Uint8Array | null>(null);
+  const [docMeta, setDocMeta] = useState<LoadedPdfDocument | null>(null);
+  const [pdfProxy, setPdfProxy] = useState<PDFDocumentProxy | null>(null);
+
+  const [history, setHistory] = useState<HistoryState>(() =>
+    createInitialHistory({ acroValues: {}, overlays: [] })
+  );
+
+  const [activeTool, setActiveTool] = useState<ActiveTool>("select");
+  const [pendingSignature, setPendingSignature] = useState<{
+    dataUrl: string;
+    label?: string;
+  } | null>(null);
+  const [scale, setScale] = useState(1.15);
+  const [currentPage, setCurrentPage] = useState(1);
+  const [activeFieldName, setActiveFieldName] = useState<string | null>(null);
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+
+  const [isLoading, setIsLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [toast, setToast] = useState<{
+    type: "info" | "error" | "success";
+    message: string;
+  } | null>(null);
+
+  const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
+  const [isExportModalOpen, setIsExportModalOpen] = useState(false);
+  const [isMobileInspectorOpen, setIsMobileInspectorOpen] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportWarnings, setExportWarnings] = useState<string[]>([]);
+
+  const [savedDraft, setSavedDraft] = useState<SavedDraft | null>(null);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
+  const [isDragOver, setIsDragOver] = useState(false);
+
+  const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+  const fieldInputRefs = useRef<Map<string, HTMLElement>>(new Map());
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const jsonInputRef = useRef<HTMLInputElement | null>(null);
+  const viewportContainerRef = useRef<HTMLDivElement | null>(null);
+  const lastCommittedSnapshotRef = useRef<string>("");
+  const loadingTaskRef = useRef<{ destroy: () => Promise<void> } | null>(null);
+
+  const acroValues = history.present.acroValues;
+  const overlays = history.present.overlays;
+
+  const showToast = useCallback(
+    (type: "info" | "error" | "success", message: string) => {
+      setToast({ type, message });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 4500);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Check for existing draft in IndexedDB on mount
+  useEffect(() => {
+    loadActiveDraft().then((draft) => {
+      if (draft && draft.pdfBytes && draft.pdfBytes.byteLength > 0) {
+        setSavedDraft(draft);
+      }
+    });
+  }, []);
+
+  // Cleanup pdfjs loadingTask on unmount
+  useEffect(() => {
+    return () => {
+      loadingTaskRef.current?.destroy().catch(() => {});
+    };
+  }, []);
+
+  const loadDocumentFromBytes = useCallback(
+    async (
+      bytes: Uint8Array,
+      fileName: string,
+      restoredState?: { acroValues: AcroFieldValues; overlays: PageOverlay[] }
+    ) => {
+      setIsLoading(true);
+      setLoadError(null);
+      setExportWarnings([]);
+
+      try {
+        // Clone bytes before passing to pdfjs worker (pdfjs transfers/detaches the buffer!)
+        const bytesCopyForInspect = new Uint8Array(bytes);
+        const bytesCopyForPdfJs = new Uint8Array(bytes);
+
+        const meta = await inspectPdfDocument(bytesCopyForInspect, fileName);
+
+        const pdfjsLib = await import("pdfjs-dist");
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+
+        const loadingTask = pdfjsLib.getDocument({
+          data: bytesCopyForPdfJs,
+          standardFontDataUrl: undefined,
+        });
+        const prevTask = loadingTaskRef.current;
+        loadingTaskRef.current = loadingTask;
+        const proxy = await loadingTask.promise;
+        prevTask?.destroy().catch(() => {});
+
+        const initialAcro = restoredState?.acroValues ?? meta.initialValues;
+        const initialOverlays = restoredState?.overlays ?? [];
+
+        // Auto-fit scale nicely on smaller viewports
+        const firstPageWidth = meta.pages[0]?.visualWidth ?? 612;
+        const availWidth =
+          typeof window !== "undefined"
+            ? Math.max(320, window.innerWidth - 520)
+            : 760;
+        const idealScale = Math.max(
+          0.65,
+          Math.min(1.25, Number((availWidth / firstPageWidth).toFixed(2)))
+        );
+
+        setPdfBytes(new Uint8Array(bytes));
+        setDocMeta(meta);
+        setPdfProxy(proxy);
+        const initSnap = {
+          acroValues: initialAcro,
+          overlays: initialOverlays,
+        };
+        setHistory(createInitialHistory(initSnap));
+        lastCommittedSnapshotRef.current = JSON.stringify(initSnap);
+        setScale(idealScale);
+        setCurrentPage(1);
+        setActiveTool("select");
+        setSelectedOverlayId(null);
+        setActiveFieldName(null);
+        setSavedDraft(null);
+      } catch (err) {
+        if (err instanceof PdfLoadError) {
+          setLoadError(err.message);
+        } else {
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : "Unable to load this PDF document."
+          );
+        }
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    []
+  );
+
+  const handleFileSelected = useCallback(
+    async (file: File) => {
+      if (
+        file.type !== "application/pdf" &&
+        !file.name.toLowerCase().endsWith(".pdf")
+      ) {
+        setLoadError("Please select a valid .pdf file.");
+        return;
+      }
+      if (file.size > 100 * 1024 * 1024) {
+        setLoadError("PDF file is larger than 100 MB.");
+        return;
+      }
+      const buffer = await file.arrayBuffer();
+      await loadDocumentFromBytes(new Uint8Array(buffer), file.name);
+    },
+    [loadDocumentFromBytes]
+  );
+
+  const handleLoadSample = useCallback(async () => {
+    const sampleBytes = await generateSampleInteractiveForm();
+    await loadDocumentFromBytes(sampleBytes, "Sample-Contractor-Form-W9X.pdf");
+    showToast("info", "Loaded 2-page interactive sample form.");
+  }, [loadDocumentFromBytes, showToast]);
+
+  const handleResumeDraft = useCallback(async () => {
+    if (!savedDraft) return;
+    await loadDocumentFromBytes(savedDraft.pdfBytes, savedDraft.fileName, {
+      acroValues: savedDraft.acroValues,
+      overlays: savedDraft.overlays,
+    });
+    showToast("success", `Resumed "${savedDraft.fileName}"`);
+  }, [savedDraft, loadDocumentFromBytes, showToast]);
+
+  // Auto-save active session to IndexedDB (debounced)
+  useEffect(() => {
+    if (!pdfBytes || !docMeta) return;
+    const timer = setTimeout(async () => {
+      setSaveStatus("saving");
+      await saveActiveDraft({
+        fingerprint: docMeta.fingerprint,
+        fileName: docMeta.fileName,
+        pdfBytes,
+        acroValues,
+        overlays,
+      });
+      setSaveStatus("saved");
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [pdfBytes, docMeta, acroValues, overlays]);
+
+  // History updates
+  const updateState = useCallback(
+    (
+      updater: (prev: {
+        acroValues: AcroFieldValues;
+        overlays: PageOverlay[];
+      }) => { acroValues: AcroFieldValues; overlays: PageOverlay[] },
+      commitHistory = true
+    ) => {
+      setHistory((prev) => {
+        const nextPresent = updater(prev.present);
+        if (!commitHistory) {
+          return { ...prev, present: nextPresent };
+        }
+        const serialized = JSON.stringify(nextPresent);
+        if (serialized === lastCommittedSnapshotRef.current) {
+          return { ...prev, present: nextPresent };
+        }
+        lastCommittedSnapshotRef.current = serialized;
+        return pushSnapshot(prev, nextPresent);
+      });
+    },
+    []
+  );
+
+  const handleChangeAcroField = useCallback(
+    (fieldName: string, value: AcroFieldValue, commitHistory = true) => {
+      updateState(
+        (prev) => ({
+          ...prev,
+          acroValues: {
+            ...prev.acroValues,
+            [fieldName]: value,
+          },
+        }),
+        commitHistory
+      );
+    },
+    [updateState]
+  );
+
+  const handlePlaceOverlayAt = useCallback(
+    (pageIndex: number, normX: number, normY: number) => {
+      if (!docMeta) return;
+      const pageMeta = docMeta.pages[pageIndex];
+      if (!pageMeta) return;
+
+      const id = `ov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+      let newOverlay: PageOverlay | null = null;
+
+      if (activeTool === "text" || activeTool === "date") {
+        const w = Math.min(0.28, 180 / pageMeta.visualWidth);
+        const h = Math.min(0.08, 28 / pageMeta.visualHeight);
+        newOverlay = {
+          id,
+          type: activeTool,
+          pageIndex,
+          rect: {
+            x: Math.min(1 - w, normX),
+            y: Math.min(1 - h, Math.max(0, normY - h / 2)),
+            width: w,
+            height: h,
+          },
+          text: activeTool === "date" ? formatTodayIso() : "Text",
+          fontSize: 11,
+          fontFamily: "sans",
+          bold: false,
+          color: "#0f172a",
+          align: "left",
+          whiteBackground: false,
+        };
+      } else if (activeTool === "checkmark" || activeTool === "cross") {
+        const w = 18 / pageMeta.visualWidth;
+        const h = 18 / pageMeta.visualHeight;
+        newOverlay = {
+          id,
+          type: activeTool,
+          pageIndex,
+          rect: {
+            x: Math.max(0, Math.min(1 - w, normX - w / 2)),
+            y: Math.max(0, Math.min(1 - h, normY - h / 2)),
+            width: w,
+            height: h,
+          },
+          color: "#0f172a",
+          strokeWidth: 2.2,
+        };
+      } else if (activeTool === "signature" && pendingSignature) {
+        const w = Math.min(0.32, 165 / pageMeta.visualWidth);
+        const h = Math.min(0.14, 58 / pageMeta.visualHeight);
+        newOverlay = {
+          id,
+          type: "signature",
+          pageIndex,
+          rect: {
+            x: Math.max(0, Math.min(1 - w, normX - w / 2)),
+            y: Math.max(0, Math.min(1 - h, normY - h / 2)),
+            width: w,
+            height: h,
+          },
+          dataUrl: pendingSignature.dataUrl,
+          label: pendingSignature.label,
+        };
+      }
+
+      if (!newOverlay) return;
+
+      updateState(
+        (prev) => ({
+          ...prev,
+          overlays: [...prev.overlays, newOverlay!],
+        }),
+        true
+      );
+      setSelectedOverlayId(newOverlay.id);
+      setActiveTool("select");
+    },
+    [activeTool, docMeta, pendingSignature, updateState]
+  );
+
+  const handleUpdateOverlay = useCallback(
+    (updated: PageOverlay, commitHistory = true) => {
+      updateState(
+        (prev) => ({
+          ...prev,
+          overlays: prev.overlays.map((o) =>
+            o.id === updated.id ? updated : o
+          ),
+        }),
+        commitHistory
+      );
+    },
+    [updateState]
+  );
+
+  const handleDuplicateOverlay = useCallback(
+    (overlay: PageOverlay) => {
+      const id = `ov-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const copy: PageOverlay = {
+        ...overlay,
+        id,
+        rect: {
+          ...overlay.rect,
+          x: Math.min(1 - overlay.rect.width, overlay.rect.x + 0.025),
+          y: Math.min(1 - overlay.rect.height, overlay.rect.y + 0.025),
+        },
+      };
+      updateState(
+        (prev) => ({
+          ...prev,
+          overlays: [...prev.overlays, copy],
+        }),
+        true
+      );
+      setSelectedOverlayId(id);
+    },
+    [updateState]
+  );
+
+  const handleDeleteOverlay = useCallback(
+    (id: string) => {
+      updateState(
+        (prev) => ({
+          ...prev,
+          overlays: prev.overlays.filter((o) => o.id !== id),
+        }),
+        true
+      );
+      setSelectedOverlayId((curr) => (curr === id ? null : curr));
+    },
+    [updateState]
+  );
+
+  const handleUndo = useCallback(() => {
+    setHistory((prev) => {
+      const next = undoSnapshot(prev);
+      lastCommittedSnapshotRef.current = JSON.stringify(next.present);
+      return next;
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setHistory((prev) => {
+      const next = redoSnapshot(prev);
+      lastCommittedSnapshotRef.current = JSON.stringify(next.present);
+      return next;
+    });
+  }, []);
+
+  // Global keyboard shortcuts
+  useEffect(() => {
+    if (!docMeta) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isEditingText =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        if (isEditingText) return;
+        e.preventDefault();
+        if (e.shiftKey) handleRedo();
+        else handleUndo();
+        return;
+      }
+
+      if (e.key === "Escape") {
+        setActiveTool("select");
+        setSelectedOverlayId(null);
+        return;
+      }
+
+      if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        selectedOverlayId &&
+        !isEditingText
+      ) {
+        e.preventDefault();
+        handleDeleteOverlay(selectedOverlayId);
+      }
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [docMeta, selectedOverlayId, handleUndo, handleRedo, handleDeleteOverlay]);
+
+  const scrollToPage = useCallback((pageIndex: number) => {
+    const el = pageRefs.current.get(pageIndex);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "start" });
+      setCurrentPage(pageIndex + 1);
+    }
+  }, []);
+
+  const handleJumpToField = useCallback(
+    (fieldName: string, pageIndex: number) => {
+      setActiveFieldName(fieldName);
+      setSelectedOverlayId(null);
+      scrollToPage(pageIndex);
+      setTimeout(() => {
+        const inputEl = fieldInputRefs.current.get(fieldName);
+        inputEl?.focus();
+      }, 220);
+    },
+    [scrollToPage]
+  );
+
+  const handleJumpToIssue = useCallback(
+    (issue: ValidationIssue) => {
+      if (issue.fieldName) {
+        handleJumpToField(issue.fieldName, issue.pageIndex);
+      } else {
+        scrollToPage(issue.pageIndex);
+      }
+    },
+    [handleJumpToField, scrollToPage]
+  );
+
+  // Validation & progress
+  const validationIssues = useMemo(() => {
+    if (!docMeta) return [];
+    return validateFormBeforeExport(docMeta.fields, acroValues, overlays);
+  }, [docMeta, acroValues, overlays]);
+
+  const filledFieldCount = useMemo(() => {
+    if (!docMeta) return 0;
+    return docMeta.fields.filter((f) => isAcroFieldFilled(f, acroValues)).length;
+  }, [docMeta, acroValues]);
+
+  // Group fields by page for fast rendering
+  const fieldsByPage = useMemo(() => {
+    const map = new Map<
+      number,
+      Array<{
+        field: LoadedPdfDocument["fields"][number];
+        widget: LoadedPdfDocument["fields"][number]["widgets"][number];
+      }>
+    >();
+    if (!docMeta) return map;
+    for (const field of docMeta.fields) {
+      for (const widget of field.widgets) {
+        const arr = map.get(widget.pageIndex) ?? [];
+        arr.push({ field, widget });
+        map.set(widget.pageIndex, arr);
+      }
+    }
+    return map;
+  }, [docMeta]);
+
+  const generateExportBytes = useCallback(
+    async (options: { flatten: boolean; fileName: string }) => {
+      if (!pdfBytes || !docMeta) return null;
+      setIsExporting(true);
+      setExportWarnings([]);
+      try {
+        const result = await exportFilledPdf(
+          pdfBytes,
+          docMeta.pages,
+          acroValues,
+          overlays,
+          options
+        );
+        if (result.warnings.length > 0) {
+          setExportWarnings(result.warnings);
+        }
+        return result.bytes;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to generate PDF.";
+        showToast("error", msg);
+        return null;
+      } finally {
+        setIsExporting(false);
+      }
+    },
+    [pdfBytes, docMeta, acroValues, overlays, showToast]
+  );
+
+  const handleDownloadPdf = useCallback(
+    async (options: { flatten: boolean; fileName: string }) => {
+      const outBytes = await generateExportBytes(options);
+      if (!outBytes) return;
+
+      const copy = new Uint8Array(outBytes.byteLength);
+      copy.set(outBytes);
+      const blob = new Blob([copy.buffer], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = options.fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      showToast("success", `Downloaded ${options.fileName}`);
+    },
+    [generateExportBytes, showToast]
+  );
+
+  const handlePrintPdf = useCallback(
+    async (options: { flatten: boolean; fileName: string }) => {
+      const outBytes = await generateExportBytes(options);
+      if (!outBytes) return;
+
+      const copy = new Uint8Array(outBytes.byteLength);
+      copy.set(outBytes);
+      const blob = new Blob([copy.buffer], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const win = window.open(url, "_blank");
+      if (win) {
+        win.addEventListener("load", () => {
+          win.focus();
+          win.print();
+        });
+      } else {
+        showToast(
+          "info",
+          "Pop-up blocked — allow pop-ups or download the PDF to print."
+        );
+      }
+    },
+    [generateExportBytes, showToast]
+  );
+
+  const handleExportJson = useCallback(() => {
+    if (!docMeta) return;
+    const json = serializeFormProfile(
+      docMeta.fileName,
+      docMeta.fingerprint,
+      acroValues,
+      overlays
+    );
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${docMeta.fileName.replace(/\.pdf$/i, "")}.formdata.json`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 4000);
+    showToast("success", "Exported form answers as JSON.");
+  }, [docMeta, acroValues, overlays, showToast]);
+
+  const handleImportJson = useCallback(
+    async (file: File) => {
+      const text = await file.text();
+      const parsed = parseFormProfile(text);
+      if ("error" in parsed) {
+        showToast("error", parsed.error);
+        return;
+      }
+      const { profile } = parsed;
+      updateState(
+        (prev) => ({
+          acroValues: {
+            ...prev.acroValues,
+            ...profile.acroValues,
+          },
+          overlays: profile.overlays,
+        }),
+        true
+      );
+      showToast("success", "Imported form answers from JSON.");
+    },
+    [updateState, showToast]
+  );
+
+  const defaultExportName = useMemo(() => {
+    if (!docMeta) return "filled-form.pdf";
+    const base = docMeta.fileName.replace(/\.pdf$/i, "");
+    return `${base}-filled.pdf`;
+  }, [docMeta]);
+
+  // ---------------------------------------------------------------------------
+  // LANDING / UPLOAD SCREEN
+  // ---------------------------------------------------------------------------
+  if (!docMeta || !pdfProxy) {
+    return (
+      <div className="flex min-h-screen flex-col bg-gradient-to-b from-slate-50 via-white to-slate-100 text-slate-900">
+        <header className="border-b border-slate-200/80 bg-white/80 backdrop-blur-md">
+          <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
+                <ShieldCheck className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-sm font-bold tracking-tight text-slate-900">
+                  FormShield PDF
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  Zero-Upload Private PDF Form Filler
+                </div>
+              </div>
+            </div>
+            <div className="hidden items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-medium text-emerald-800 sm:flex">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              100% Client-Side • Files Never Leave Your Browser
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center px-6 py-12">
+          <div className="mb-8 text-center">
+            <h1 className="text-3xl font-bold tracking-tight text-slate-900 sm:text-4xl">
+              Fill Important PDF Forms Without Mistakes
+            </h1>
+            <p className="mx-auto mt-3 max-w-2xl text-sm leading-relaxed text-slate-600 sm:text-base">
+              Supports interactive fillable PDFs (AcroForms) and flat/scanned PDFs.
+              Type text, check boxes, sign, validate required fields, and export a
+              flattened print-ready PDF directly in your browser.
+            </p>
+          </div>
+
+          {savedDraft && (
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-blue-200 bg-blue-50/70 p-4 shadow-xs">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-white">
+                  <Clock className="h-5 w-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-slate-900">
+                    Resume previous form: {savedDraft.fileName}
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    Auto-saved {new Date(savedDraft.savedAt).toLocaleString()} •{" "}
+                    {savedDraft.overlays.length} added item(s)
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await clearActiveDraft();
+                    setSavedDraft(null);
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Discard
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResumeDraft}
+                  className="rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white shadow-xs hover:bg-blue-700"
+                >
+                  Resume Editing
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Dropzone */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDragOver(true);
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setIsDragOver(false);
+              const file = e.dataTransfer.files?.[0];
+              if (file) handleFileSelected(file);
+            }}
+            className={`relative flex flex-col items-center justify-center rounded-3xl border-2 border-dashed p-10 text-center transition ${
+              isDragOver
+                ? "border-blue-600 bg-blue-50/70"
+                : "border-slate-300 bg-white shadow-sm hover:border-blue-400"
+            }`}
+          >
+            <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
+              <FileUp className="h-7 w-7" />
+            </div>
+            <h2 className="text-lg font-semibold text-slate-900">
+              {isLoading ? "Loading & inspecting PDF..." : "Drop your PDF form here"}
+            </h2>
+            <p className="mt-1 text-xs text-slate-500">
+              Interactive AcroForms, government/tax forms, applications, or scanned PDFs (up to 100 MB)
+            </p>
+
+            <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={() => fileInputRef.current?.click()}
+                className="flex items-center gap-2 rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700 disabled:opacity-50"
+              >
+                <FolderOpen className="h-4 w-4" />
+                Choose PDF File
+              </button>
+              <button
+                type="button"
+                disabled={isLoading}
+                onClick={handleLoadSample}
+                className="flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 disabled:opacity-50"
+              >
+                <Sparkles className="h-4 w-4 text-amber-500" />
+                Try Sample Interactive Form
+              </button>
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="application/pdf,.pdf"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) handleFileSelected(f);
+                e.target.value = "";
+              }}
+            />
+
+            {loadError && (
+              <div className="mt-5 flex items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-700">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                {loadError}
+              </div>
+            )}
+          </div>
+
+          {/* Trust & Feature Cards */}
+          <div className="mt-8 grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-semibold text-slate-900">
+                Pre-Flight Verification
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Catches missing required fields, character limit overflows, and email typos before you download.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-semibold text-slate-900">
+                Flattened or Editable Export
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Lock values & signatures permanently into the PDF for official submissions, or keep fields editable.
+              </p>
+            </div>
+            <div className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div className="text-xs font-semibold text-slate-900">
+                Auto-Save & Undo History
+              </div>
+              <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                Drafts auto-save locally to IndexedDB with full Undo/Redo and reusable JSON data profiles.
+              </p>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // EDITOR WORKBENCH
+  // ---------------------------------------------------------------------------
+  const requiredUnfilledCount = validationIssues.filter(
+    (i) => i.severity === "error"
+  ).length;
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
+      {/* Top Toolbar */}
+      <header className="z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 shadow-2xs">
+        {/* Left: Brand & File Info */}
+        <div className="flex items-center gap-2.5">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
+            <ShieldCheck className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span
+                className="max-w-44 truncate text-xs font-semibold text-slate-900 sm:max-w-60"
+                title={docMeta.fileName}
+              >
+                {docMeta.fileName}
+              </span>
+              <span className="hidden rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 sm:inline">
+                {formatBytes(docMeta.fileSize)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] text-slate-500">
+              <span>
+                {docMeta.pageCount} {docMeta.pageCount === 1 ? "page" : "pages"}
+              </span>
+              {docMeta.fields.length > 0 && (
+                <span>
+                  • {filledFieldCount}/{docMeta.fields.length} fields filled
+                </span>
+              )}
+              {saveStatus === "saved" && (
+                <span className="flex items-center gap-0.5 text-emerald-600">
+                  • <CheckCircle2 className="h-2.5 w-2.5" /> Saved locally
+                </span>
+              )}
+              {saveStatus === "saving" && <span>• Saving draft...</span>}
+            </div>
+          </div>
+        </div>
+
+        {/* Center: Tools */}
+        <div className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1">
+          <ToolButton
+            active={activeTool === "select"}
+            onClick={() => setActiveTool("select")}
+            icon={<MousePointer className="h-3.5 w-3.5" />}
+            label="Fill / Select"
+          />
+          <ToolButton
+            active={activeTool === "text"}
+            onClick={() => setActiveTool("text")}
+            icon={<Type className="h-3.5 w-3.5" />}
+            label="Text"
+          />
+          <ToolButton
+            active={activeTool === "date"}
+            onClick={() => setActiveTool("date")}
+            icon={<Calendar className="h-3.5 w-3.5" />}
+            label="Date"
+          />
+          <ToolButton
+            active={activeTool === "checkmark"}
+            onClick={() => setActiveTool("checkmark")}
+            icon={<Check className="h-3.5 w-3.5" />}
+            label="Check"
+          />
+          <ToolButton
+            active={activeTool === "cross"}
+            onClick={() => setActiveTool("cross")}
+            icon={<X className="h-3.5 w-3.5" />}
+            label="Cross"
+          />
+          <ToolButton
+            active={activeTool === "signature"}
+            onClick={() => setIsSignatureModalOpen(true)}
+            icon={<PenTool className="h-3.5 w-3.5" />}
+            label="Sign"
+          />
+
+          <div className="mx-1 h-5 w-px bg-slate-200" />
+
+          <button
+            type="button"
+            disabled={history.past.length === 0}
+            onClick={handleUndo}
+            title="Undo (Ctrl/Cmd+Z)"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35"
+          >
+            <Undo2 className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            disabled={history.future.length === 0}
+            onClick={handleRedo}
+            title="Redo (Ctrl/Cmd+Shift+Z)"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900 disabled:opacity-35"
+          >
+            <Redo2 className="h-3.5 w-3.5" />
+          </button>
+
+          <div className="mx-1 h-5 w-px bg-slate-200" />
+
+          <button
+            type="button"
+            onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.15).toFixed(2))))}
+            title="Zoom out"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900"
+          >
+            <ZoomOut className="h-3.5 w-3.5" />
+          </button>
+          <span className="min-w-10 text-center text-[11px] font-semibold text-slate-700">
+            {Math.round(scale * 100)}%
+          </span>
+          <button
+            type="button"
+            onClick={() => setScale((s) => Math.min(2.2, Number((s + 0.15).toFixed(2))))}
+            title="Zoom in"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900"
+          >
+            <ZoomIn className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        {/* Right: JSON Data, New File, Verify & Export */}
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={handleExportJson}
+            title="Export answers as JSON backup"
+            className="hidden items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 md:flex"
+          >
+            <FileCode2 className="h-3.5 w-3.5" />
+            Save JSON
+          </button>
+          <button
+            type="button"
+            onClick={() => jsonInputRef.current?.click()}
+            title="Load answers from a JSON backup"
+            className="hidden items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 md:flex"
+          >
+            Load JSON
+          </button>
+          <input
+            ref={jsonInputRef}
+            type="file"
+            accept="application/json,.json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) handleImportJson(f);
+              e.target.value = "";
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setDocMeta(null);
+              setPdfBytes(null);
+              setActiveTool("select");
+              loadActiveDraft().then((d) => setSavedDraft(d));
+            }}
+            className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            title="Open another PDF"
+          >
+            <FilePlus2 className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Open PDF</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsMobileInspectorOpen((v) => !v)}
+            className="flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 md:hidden"
+          >
+            Fields ({filledFieldCount}/{docMeta.fields.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsExportModalOpen(true)}
+            className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Verify & Download
+            {requiredUnfilledCount > 0 && (
+              <span className="rounded-full bg-rose-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                {requiredUnfilledCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </header>
+
+      {/* Active Tool Helper Banner */}
+      {activeTool !== "select" && (
+        <div className="flex items-center justify-center gap-3 border-b border-blue-200 bg-blue-50 px-4 py-1.5 text-xs font-medium text-blue-900">
+          <span>
+            {activeTool === "signature"
+              ? "Click anywhere on the PDF page to place your signature."
+              : `Click anywhere on the PDF page to place a ${activeTool}.`}
+          </span>
+          <button
+            type="button"
+            onClick={() => setActiveTool("select")}
+            className="rounded bg-white px-2 py-0.5 text-[11px] font-semibold text-blue-700 ring-1 ring-blue-300 hover:bg-blue-100"
+          >
+            Done (Esc)
+          </button>
+        </div>
+      )}
+
+      {/* Document warnings banner (e.g. XFA) */}
+      {docMeta.warnings.length > 0 && (
+        <div className="flex items-center justify-center gap-2 border-b border-amber-200 bg-amber-50 px-4 py-1.5 text-xs text-amber-900">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+          <span>{docMeta.warnings[0]}</span>
+        </div>
+      )}
+
+      {/* Main 3-Pane Body */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Page Navigator */}
+        <aside className="hidden w-40 shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
+          <div className="border-b border-slate-200 px-3 py-2.5 text-[11px] font-semibold tracking-wider text-slate-500 uppercase">
+            Pages ({docMeta.pageCount})
+          </div>
+          <div className="flex-1 space-y-1.5 overflow-y-auto p-2">
+            {docMeta.pages.map((p) => {
+              const pFields = fieldsByPage.get(p.pageIndex)?.length ?? 0;
+              const pOverlays = overlays.filter(
+                (o) => o.pageIndex === p.pageIndex
+              ).length;
+              const isCurr = currentPage === p.pageIndex + 1;
+
+              return (
+                <button
+                  key={p.pageIndex}
+                  type="button"
+                  onClick={() => scrollToPage(p.pageIndex)}
+                  className={`flex w-full items-center justify-between rounded-xl border px-2.5 py-2 text-left text-xs transition ${
+                    isCurr
+                      ? "border-blue-500 bg-blue-50/70 font-semibold text-blue-800"
+                      : "border-slate-200 bg-slate-50/50 text-slate-700 hover:bg-slate-100"
+                  }`}
+                >
+                  <span>Page {p.pageIndex + 1}</span>
+                  {(pFields > 0 || pOverlays > 0) && (
+                    <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-slate-200">
+                      {pFields + pOverlays}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </aside>
+
+        {/* Center PDF Pages Viewport */}
+        <main
+          ref={viewportContainerRef}
+          className="flex-1 overflow-auto bg-slate-200/75 px-4 py-6 sm:px-8"
+        >
+          <div className="mx-auto flex max-w-5xl flex-col gap-8 pb-16">
+            {docMeta.pages.map((pageMeta) => (
+              <PdfPageView
+                key={`${docMeta.fingerprint}-${pageMeta.pageIndex}`}
+                pdfProxy={pdfProxy}
+                pageMeta={pageMeta}
+                scale={scale}
+                fieldsOnPage={fieldsByPage.get(pageMeta.pageIndex) ?? []}
+                acroValues={acroValues}
+                overlays={overlays.filter(
+                  (o) => o.pageIndex === pageMeta.pageIndex
+                )}
+                activeTool={activeTool}
+                pendingSignature={pendingSignature}
+                activeFieldName={activeFieldName}
+                selectedOverlayId={selectedOverlayId}
+                onFocusField={(name) => {
+                  setActiveFieldName(name);
+                  setSelectedOverlayId(null);
+                  const field = docMeta.fields.find((f) => f.name === name);
+                  if (field?.widgets[0]) {
+                    setCurrentPage(field.widgets[0].pageIndex + 1);
+                  }
+                }}
+                onChangeAcroField={handleChangeAcroField}
+                onPlaceOverlayAt={handlePlaceOverlayAt}
+                onSelectOverlay={(id) => {
+                  setSelectedOverlayId(id);
+                  if (id) setActiveFieldName(null);
+                }}
+                onUpdateOverlay={handleUpdateOverlay}
+                onDuplicateOverlay={handleDuplicateOverlay}
+                onDeleteOverlay={handleDeleteOverlay}
+                registerPageRef={(idx, el) => {
+                  if (el) pageRefs.current.set(idx, el);
+                  else pageRefs.current.delete(idx);
+                }}
+                registerFieldInputRef={(name, el) => {
+                  if (el) fieldInputRefs.current.set(name, el);
+                  else fieldInputRefs.current.delete(name);
+                }}
+              />
+            ))}
+          </div>
+        </main>
+
+        {/* Right Field Inspector (Desktop) */}
+        <div className="hidden md:flex">
+          <FieldInspector
+            fields={docMeta.fields}
+            acroValues={acroValues}
+            overlays={overlays}
+            issues={validationIssues}
+            activeFieldName={activeFieldName}
+            selectedOverlayId={selectedOverlayId}
+            onJumpToField={handleJumpToField}
+            onChangeAcroField={handleChangeAcroField}
+            onSelectOverlay={(id, pageIndex) => {
+              setSelectedOverlayId(id);
+              setActiveFieldName(null);
+              scrollToPage(pageIndex);
+            }}
+            onDeleteOverlay={handleDeleteOverlay}
+          />
+        </div>
+
+        {/* Mobile Field Inspector Drawer */}
+        {isMobileInspectorOpen && (
+          <div className="fixed inset-0 z-40 flex justify-end bg-slate-950/40 md:hidden">
+            <div
+              className="flex-1"
+              onClick={() => setIsMobileInspectorOpen(false)}
+            />
+            <div className="flex h-full flex-col bg-white shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
+                <span className="text-xs font-semibold text-slate-800">
+                  Field Inspector
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsMobileInspectorOpen(false)}
+                  className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1">
+                <FieldInspector
+                  fields={docMeta.fields}
+                  acroValues={acroValues}
+                  overlays={overlays}
+                  issues={validationIssues}
+                  activeFieldName={activeFieldName}
+                  selectedOverlayId={selectedOverlayId}
+                  onJumpToField={(name, pageIdx) => {
+                    setIsMobileInspectorOpen(false);
+                    handleJumpToField(name, pageIdx);
+                  }}
+                  onChangeAcroField={handleChangeAcroField}
+                  onSelectOverlay={(id, pageIndex) => {
+                    setIsMobileInspectorOpen(false);
+                    setSelectedOverlayId(id);
+                    setActiveFieldName(null);
+                    scrollToPage(pageIndex);
+                  }}
+                  onDeleteOverlay={handleDeleteOverlay}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Toast */}
+      {toast && (
+        <div
+          className={`fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-lg ${
+            toast.type === "error"
+              ? "bg-rose-600 text-white"
+              : toast.type === "success"
+              ? "bg-emerald-600 text-white"
+              : "bg-slate-900 text-white"
+          }`}
+        >
+          {toast.message}
+        </div>
+      )}
+
+      {/* Signature Modal */}
+      {isSignatureModalOpen && (
+        <SignatureModal
+          isOpen={isSignatureModalOpen}
+          onClose={() => setIsSignatureModalOpen(false)}
+          onSelectSignature={(dataUrl, label) => {
+            setPendingSignature({ dataUrl, label });
+            setActiveTool("signature");
+          }}
+        />
+      )}
+
+      {/* Verify & Export Modal */}
+      <ExportModal
+        key={defaultExportName}
+        isOpen={isExportModalOpen}
+        defaultFileName={defaultExportName}
+        issues={validationIssues}
+        filledCount={filledFieldCount}
+        totalFields={docMeta.fields.length}
+        overlayCount={overlays.length}
+        isExporting={isExporting}
+        exportWarnings={exportWarnings}
+        onClose={() => setIsExportModalOpen(false)}
+        onJumpToIssue={handleJumpToIssue}
+        onDownload={handleDownloadPdf}
+        onPrint={handlePrintPdf}
+      />
+    </div>
+  );
+}
+
+function ToolButton({
+  active,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+        active
+          ? "bg-blue-600 text-white shadow-2xs"
+          : "text-slate-700 hover:bg-white hover:text-slate-900"
+      }`}
+    >
+      {icon}
+      <span className="hidden sm:inline">{label}</span>
+    </button>
+  );
+}

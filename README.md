@@ -1,36 +1,43 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# FormShield PDF — Reliable Private PDF Form Filler
 
-## Getting Started
+A production-ready, zero-upload PDF form filler built with **Next.js (App Router + TypeScript)**, **pdf.js (`pdfjs-dist`)**, and **`pdf-lib`**, ready for zero-config deployment on **Vercel**.
 
-First, run the development server:
+## Why FormShield PDF?
+
+- **100% Client-Side & Private**: Sensitive documents (tax, legal, visa, HR, medical forms) never leave your browser—no server upload size limits, no cold starts, no data retention.
+- **Interactive AcroForms + Flat/Scanned PDFs**:
+  - Automatically detects and maps native PDF form fields (`Text`, `Multiline`, `Checkbox`, `Radio`, `Dropdown`, `Option List`), including rotated pages (`0° / 90° / 180° / 270°`) and non-zero `CropBox` offsets.
+  - Place **Text Boxes** (with optional white background mask), **Date Stamps**, **Checkmarks (✓)**, **Crosses (✕)**, and **Signatures** anywhere on any page.
+- **Mistake-Prevention & Verification**:
+  - Pre-export **Verify & Download** audit catches missing required fields, `maxLength` overflows, and email format issues, with click-to-jump navigation.
+  - Embeds Unicode TTF fonts (`Liberation Sans` via `@pdf-lib/fontkit`) and sanitizes unsupported glyphs cleanly so exports never crash on accents or special symbols.
+  - Export as a **Flattened PDF** (recommended for official submissions) or **Editable PDF**, or open **Print Ready**.
+- **Auto-Save, Undo/Redo & JSON Profiles**:
+  - Auto-saves active drafts locally in IndexedDB, supports Undo/Redo (`Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z`), saves reusable signatures in `localStorage`, and exports/imports `.formdata.json` answer backups.
+
+## Local Development
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Testing & Verification
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm test
+npm run lint
+npm run build
+```
 
-## Learn More
+## Deploy to Vercel
 
-To learn more about Next.js, take a look at the following resources:
+1. Push this repository to GitHub/GitLab/Bitbucket and import it in [Vercel](https://vercel.com/new), **or** deploy directly via the Vercel CLI:
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+```bash
+npx vercel --prod
+```
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+No environment variables or backend storage are required—all PDF parsing, rendering, signing, and flattening run locally in the user's browser.

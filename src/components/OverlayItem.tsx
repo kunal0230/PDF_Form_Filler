@@ -1,0 +1,424 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  Bold,
+  Copy,
+  Minus,
+  Plus,
+  Square,
+  Trash2,
+} from "lucide-react";
+import type { OverlayFontFamily, PageOverlay, TextOverlay } from "@/lib/pdf/types";
+
+interface OverlayItemProps {
+  overlay: PageOverlay;
+  pageWidthPx: number;
+  pageHeightPx: number;
+  scale: number;
+  selected: boolean;
+  onSelect: () => void;
+  onUpdate: (updated: PageOverlay, commitHistory?: boolean) => void;
+  onDuplicate: (overlay: PageOverlay) => void;
+  onDelete: (id: string) => void;
+}
+
+const FONT_FAMILY_CSS: Record<OverlayFontFamily, string> = {
+  sans: "'Liberation Sans', Arial, Helvetica, sans-serif",
+  serif: "Georgia, 'Times New Roman', serif",
+  mono: "'Courier New', Courier, monospace",
+};
+
+const TEXT_COLORS = ["#0f172a", "#1e3a8a", "#b91c1c", "#15803d"];
+
+export function OverlayItem({
+  overlay,
+  pageWidthPx,
+  pageHeightPx,
+  scale,
+  selected,
+  onSelect,
+  onUpdate,
+  onDuplicate,
+  onDelete,
+}: OverlayItemProps) {
+  const [editing, setEditing] = useState(false);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const isEditing = selected && editing;
+
+  useEffect(() => {
+    if (isEditing && textareaRef.current) {
+      textareaRef.current.focus();
+      textareaRef.current.select();
+    }
+  }, [isEditing]);
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (isEditing) return;
+    e.stopPropagation();
+    onSelect();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialRect = { ...overlay.rect };
+    let draft = overlay;
+    let moved = false;
+
+    const handleMove = (mv: PointerEvent) => {
+      const dx = (mv.clientX - startX) / pageWidthPx;
+      const dy = (mv.clientY - startY) / pageHeightPx;
+      if (Math.abs(mv.clientX - startX) > 2 || Math.abs(mv.clientY - startY) > 2) {
+        moved = true;
+      }
+      const nextX = Math.max(0, Math.min(1 - initialRect.width, initialRect.x + dx));
+      const nextY = Math.max(0, Math.min(1 - initialRect.height, initialRect.y + dy));
+      draft = {
+        ...draft,
+        rect: { ...initialRect, x: nextX, y: nextY },
+      };
+      onUpdate(draft, false);
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      if (moved) {
+        onUpdate(draft, true);
+      }
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
+
+  const startResize = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    onSelect();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const initialRect = { ...overlay.rect };
+    let draft = overlay;
+    const aspect =
+      (initialRect.width * pageWidthPx) /
+      Math.max(1, initialRect.height * pageHeightPx);
+    const preserveAspect = overlay.type === "signature" || overlay.type === "checkmark" || overlay.type === "cross";
+
+    const handleMove = (mv: PointerEvent) => {
+      const dx = (mv.clientX - startX) / pageWidthPx;
+      const dy = (mv.clientY - startY) / pageHeightPx;
+
+      const nextW = Math.max(0.02, Math.min(1 - initialRect.x, initialRect.width + dx));
+      let nextH = Math.max(0.015, Math.min(1 - initialRect.y, initialRect.height + dy));
+
+      if (preserveAspect && !mv.shiftKey) {
+        const wPx = nextW * pageWidthPx;
+        const hPx = wPx / aspect;
+        nextH = Math.max(0.015, Math.min(1 - initialRect.y, hPx / pageHeightPx));
+      }
+
+      draft = {
+        ...draft,
+        rect: { ...initialRect, width: nextW, height: nextH },
+      };
+      onUpdate(draft, false);
+    };
+
+    const handleUp = () => {
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      onUpdate(draft, true);
+    };
+
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+  };
+
+  const isTextLike = overlay.type === "text" || overlay.type === "date";
+  const fontSizePx = isTextLike ? Math.max(8, overlay.fontSize * scale) : 14;
+
+  const updateTextOverlay = (patch: Partial<TextOverlay>, commit = true) => {
+    if (!isTextLike) return;
+    onUpdate({ ...overlay, ...patch }, commit);
+  };
+
+  return (
+    <div
+      style={{
+        left: `${overlay.rect.x * 100}%`,
+        top: `${overlay.rect.y * 100}%`,
+        width: `${overlay.rect.width * 100}%`,
+        height: `${overlay.rect.height * 100}%`,
+      }}
+      onPointerDown={startDrag}
+      onDoubleClick={(e) => {
+        if (isTextLike) {
+          e.stopPropagation();
+          onSelect();
+          setEditing(true);
+        }
+      }}
+      className={`group absolute select-none ${
+        selected
+          ? "z-30 ring-2 ring-blue-600 ring-offset-1"
+          : "z-20 hover:ring-1 hover:ring-blue-400/80"
+      } ${isEditing ? "cursor-text" : "cursor-move"}`}
+    >
+      {/* Floating toolbar when selected */}
+      {selected && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute -top-10 left-0 z-40 flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 whitespace-nowrap shadow-lg"
+        >
+          {isTextLike && (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextOverlay({
+                    fontSize: Math.max(7, overlay.fontSize - 1),
+                  })
+                }
+                className="rounded p-1 text-slate-600 hover:bg-slate-100"
+                title="Decrease font size"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-7 text-center text-[11px] font-medium text-slate-700">
+                {overlay.fontSize}pt
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextOverlay({
+                    fontSize: Math.min(48, overlay.fontSize + 1),
+                  })
+                }
+                className="rounded p-1 text-slate-600 hover:bg-slate-100"
+                title="Increase font size"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+
+              <div className="mx-0.5 h-4 w-px bg-slate-200" />
+
+              <button
+                type="button"
+                onClick={() => updateTextOverlay({ bold: !overlay.bold })}
+                className={`rounded p-1 ${
+                  overlay.bold
+                    ? "bg-blue-100 text-blue-700"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+                title="Bold"
+              >
+                <Bold className="h-3.5 w-3.5" />
+              </button>
+
+              <select
+                value={overlay.fontFamily}
+                onChange={(e) =>
+                  updateTextOverlay({
+                    fontFamily: e.target.value as OverlayFontFamily,
+                  })
+                }
+                className="rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-[11px] text-slate-700 outline-none"
+                title="Font family"
+              >
+                <option value="sans">Sans</option>
+                <option value="serif">Serif</option>
+                <option value="mono">Mono</option>
+              </select>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextOverlay({
+                    align:
+                      overlay.align === "left"
+                        ? "center"
+                        : overlay.align === "center"
+                        ? "right"
+                        : "left",
+                  })
+                }
+                className="rounded p-1 text-slate-600 hover:bg-slate-100"
+                title={`Align: ${overlay.align}`}
+              >
+                {overlay.align === "center" ? (
+                  <AlignCenter className="h-3.5 w-3.5" />
+                ) : overlay.align === "right" ? (
+                  <AlignRight className="h-3.5 w-3.5" />
+                ) : (
+                  <AlignLeft className="h-3.5 w-3.5" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() =>
+                  updateTextOverlay({ whiteBackground: !overlay.whiteBackground })
+                }
+                className={`rounded p-1 ${
+                  overlay.whiteBackground
+                    ? "bg-blue-100 text-blue-700"
+                    : "text-slate-600 hover:bg-slate-100"
+                }`}
+                title="Toggle solid white background mask"
+              >
+                <Square className="h-3.5 w-3.5" />
+              </button>
+
+              <div className="flex items-center gap-1 px-0.5">
+                {TEXT_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => updateTextOverlay({ color: hex })}
+                    className={`h-3.5 w-3.5 rounded-full border ${
+                      overlay.color === hex
+                        ? "border-slate-900 ring-1 ring-blue-500"
+                        : "border-slate-300"
+                    }`}
+                    style={{ backgroundColor: hex }}
+                    title="Text color"
+                  />
+                ))}
+              </div>
+              <div className="mx-0.5 h-4 w-px bg-slate-200" />
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => onDuplicate(overlay)}
+            className="rounded p-1 text-slate-600 hover:bg-slate-100"
+            title="Duplicate"
+          >
+            <Copy className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => onDelete(overlay.id)}
+            className="rounded p-1 text-red-600 hover:bg-red-50"
+            title="Delete (Del)"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Content */}
+      {isTextLike && (
+        <div
+          className={`h-full w-full overflow-hidden ${
+            overlay.whiteBackground ? "bg-white" : "bg-transparent"
+          }`}
+          style={{
+            padding: `${Math.max(1, 2 * scale)}px ${Math.max(2, 4 * scale)}px`,
+          }}
+        >
+          {isEditing ? (
+            <textarea
+              ref={textareaRef}
+              value={overlay.text}
+              onChange={(e) => updateTextOverlay({ text: e.target.value }, false)}
+              onBlur={() => {
+                setEditing(false);
+                onUpdate(overlay, true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  setEditing(false);
+                  onUpdate(overlay, true);
+                }
+              }}
+              className="h-full w-full resize-none border-none bg-transparent p-0 outline-none"
+              style={{
+                fontSize: `${fontSizePx}px`,
+                lineHeight: 1.2,
+                fontFamily: FONT_FAMILY_CSS[overlay.fontFamily],
+                fontWeight: overlay.bold ? 700 : 400,
+                color: overlay.color,
+                textAlign: overlay.align,
+              }}
+            />
+          ) : (
+            <div
+              className="h-full w-full whitespace-pre-wrap break-words"
+              style={{
+                fontSize: `${fontSizePx}px`,
+                lineHeight: 1.2,
+                fontFamily: FONT_FAMILY_CSS[overlay.fontFamily],
+                fontWeight: overlay.bold ? 700 : 400,
+                color: overlay.text ? overlay.color : "#94a3b8",
+                textAlign: overlay.align,
+              }}
+            >
+              {overlay.text || "Double-click to type"}
+            </div>
+          )}
+        </div>
+      )}
+
+      {(overlay.type === "checkmark" || overlay.type === "cross") && (
+        <svg viewBox="0 0 100 100" className="h-full w-full overflow-visible">
+          {overlay.type === "checkmark" ? (
+            <polyline
+              points="16,54 40,78 84,22"
+              fill="none"
+              stroke={overlay.color}
+              strokeWidth="13"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : (
+            <>
+              <line
+                x1="20"
+                y1="20"
+                x2="80"
+                y2="80"
+                stroke={overlay.color}
+                strokeWidth="13"
+                strokeLinecap="round"
+              />
+              <line
+                x1="80"
+                y1="20"
+                x2="20"
+                y2="80"
+                stroke={overlay.color}
+                strokeWidth="13"
+                strokeLinecap="round"
+              />
+            </>
+          )}
+        </svg>
+      )}
+
+      {overlay.type === "signature" && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={overlay.dataUrl}
+          alt={overlay.label ?? "Signature"}
+          draggable={false}
+          className="h-full w-full object-fill pointer-events-none"
+        />
+      )}
+
+      {/* Resize handle */}
+      {selected && (
+        <div
+          onPointerDown={startResize}
+          className="absolute -right-1.5 -bottom-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-xs border border-white bg-blue-600 shadow"
+          title="Drag to resize"
+        />
+      )}
+    </div>
+  );
+}
