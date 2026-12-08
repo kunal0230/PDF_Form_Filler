@@ -11,7 +11,7 @@ export interface SavedDraft {
   savedAt: number;
 }
 
-const DB_NAME = "formshield-pdf-drafts";
+const DB_NAME = "pdf-form-filler-drafts";
 const DB_VERSION = 1;
 const STORE_NAME = "drafts";
 const ACTIVE_KEY = "active-draft";

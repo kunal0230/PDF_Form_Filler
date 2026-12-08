@@ -372,46 +372,49 @@ export async function exportFilledPdf(
         pageMeta
       );
       const { r, g, b } = hexToRgbComponents(overlay.color);
-      const stroke = Math.max(1, Math.min(6, overlay.strokeWidth || Math.min(vw, vh) * 0.14));
+      const baseStroke = overlay.strokeWidth || 1.8;
+      const boxScale = Math.max(0.5, Math.min(3.5, Math.min(vw, vh) / 16));
+      const stroke = Math.max(0.8, Math.min(5, baseStroke * boxScale));
 
       if (overlay.type === "checkmark") {
-        const p1 = visualPointToPdfPoint(vx + vw * 0.16, vy + vh * 0.54, pageMeta);
-        const p2 = visualPointToPdfPoint(vx + vw * 0.4, vy + vh * 0.78, pageMeta);
-        const p3 = visualPointToPdfPoint(vx + vw * 0.84, vy + vh * 0.22, pageMeta);
+        // Crisp formal checkmark with classic 1 : 2 arm ratio
+        const p1 = visualPointToPdfPoint(vx + vw * 0.16, vy + vh * 0.55, pageMeta);
+        const p2 = visualPointToPdfPoint(vx + vw * 0.39, vy + vh * 0.78, pageMeta);
+        const p3 = visualPointToPdfPoint(vx + vw * 0.85, vy + vh * 0.22, pageMeta);
 
         page.drawLine({
           start: p1,
           end: p2,
           thickness: stroke,
           color: rgb(r, g, b),
-          lineCap: LineCapStyle.Round,
+          lineCap: LineCapStyle.Butt,
         });
         page.drawLine({
           start: p2,
           end: p3,
           thickness: stroke,
           color: rgb(r, g, b),
-          lineCap: LineCapStyle.Round,
+          lineCap: LineCapStyle.Projecting,
         });
       } else {
-        const a1 = visualPointToPdfPoint(vx + vw * 0.2, vy + vh * 0.2, pageMeta);
-        const a2 = visualPointToPdfPoint(vx + vw * 0.8, vy + vh * 0.8, pageMeta);
-        const b1 = visualPointToPdfPoint(vx + vw * 0.8, vy + vh * 0.2, pageMeta);
-        const b2 = visualPointToPdfPoint(vx + vw * 0.2, vy + vh * 0.8, pageMeta);
+        const a1 = visualPointToPdfPoint(vx + vw * 0.22, vy + vh * 0.22, pageMeta);
+        const a2 = visualPointToPdfPoint(vx + vw * 0.78, vy + vh * 0.78, pageMeta);
+        const b1 = visualPointToPdfPoint(vx + vw * 0.78, vy + vh * 0.22, pageMeta);
+        const b2 = visualPointToPdfPoint(vx + vw * 0.22, vy + vh * 0.78, pageMeta);
 
         page.drawLine({
           start: a1,
           end: a2,
           thickness: stroke,
           color: rgb(r, g, b),
-          lineCap: LineCapStyle.Round,
+          lineCap: LineCapStyle.Butt,
         });
         page.drawLine({
           start: b1,
           end: b2,
           thickness: stroke,
           color: rgb(r, g, b),
-          lineCap: LineCapStyle.Round,
+          lineCap: LineCapStyle.Butt,
         });
       }
     } else if (overlay.type === "signature") {

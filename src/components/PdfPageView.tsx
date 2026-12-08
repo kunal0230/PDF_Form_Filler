@@ -36,6 +36,8 @@ interface PdfPageViewProps {
   pendingSignature: { dataUrl: string; label?: string } | null;
   activeFieldName: string | null;
   selectedOverlayId: string | null;
+  autoEditOverlayId: string | null;
+  onConsumeAutoEdit: () => void;
   onFocusField: (fieldName: string) => void;
   onChangeAcroField: (
     fieldName: string,
@@ -65,6 +67,8 @@ export function PdfPageView({
   pendingSignature,
   activeFieldName,
   selectedOverlayId,
+  autoEditOverlayId,
+  onConsumeAutoEdit,
   onFocusField,
   onChangeAcroField,
   onPlaceOverlayAt,
@@ -544,6 +548,8 @@ export function PdfPageView({
               pageHeightPx={pageHeightPx}
               scale={scale}
               selected={selectedOverlayId === overlay.id}
+              autoEdit={autoEditOverlayId === overlay.id}
+              onConsumeAutoEdit={onConsumeAutoEdit}
               onSelect={() => onSelectOverlay(overlay.id)}
               onUpdate={onUpdateOverlay}
               onDuplicate={onDuplicateOverlay}

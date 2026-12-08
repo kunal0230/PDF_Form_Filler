@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Eraser,
+  FileCheck2,
   FileCode2,
   FilePlus2,
   FileUp,
@@ -17,7 +18,6 @@ import {
   PenTool,
   Redo2,
   ScanSearch,
-  ShieldCheck,
   Sparkles,
   Trash2,
   Type,
@@ -93,6 +93,7 @@ export function PdfWorkbench() {
   const [currentPage, setCurrentPage] = useState(1);
   const [activeFieldName, setActiveFieldName] = useState<string | null>(null);
   const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null);
+  const [autoEditOverlayId, setAutoEditOverlayId] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -360,7 +361,8 @@ export function PdfWorkbench() {
             width: w,
             height: h,
           },
-          text: activeTool === "date" ? formatTodayIso() : "Text",
+          text: activeTool === "date" ? formatTodayIso() : "",
+          placeholder: activeTool === "date" ? undefined : "Type here...",
           fontSize: 11,
           fontFamily: "sans",
           bold: false,
@@ -369,8 +371,8 @@ export function PdfWorkbench() {
           whiteBackground: false,
         };
       } else if (activeTool === "checkmark" || activeTool === "cross") {
-        const w = 18 / pageMeta.visualWidth;
-        const h = 18 / pageMeta.visualHeight;
+        const w = 16 / pageMeta.visualWidth;
+        const h = 16 / pageMeta.visualHeight;
         newOverlay = {
           id,
           type: activeTool,
@@ -382,7 +384,7 @@ export function PdfWorkbench() {
             height: h,
           },
           color: "#0f172a",
-          strokeWidth: 2.2,
+          strokeWidth: 1.8,
         };
       } else if (activeTool === "whiteout") {
         const w = Math.min(0.28, 160 / pageMeta.visualWidth);
@@ -427,6 +429,9 @@ export function PdfWorkbench() {
         true
       );
       setSelectedOverlayId(newOverlay.id);
+      if (newOverlay.type === "text" || newOverlay.type === "date") {
+        setAutoEditOverlayId(newOverlay.id);
+      }
       setActiveTool("select");
     },
     [activeTool, docMeta, pendingSignature, updateState]
@@ -466,7 +471,8 @@ export function PdfWorkbench() {
           ...whiteoutOverlay.rect,
           height: Math.max(whiteoutOverlay.rect.height, 0.03),
         },
-        text: "Text",
+        text: "",
+        placeholder: "Type here...",
         fontSize: 11,
         fontFamily: "sans",
         bold: false,
@@ -482,6 +488,7 @@ export function PdfWorkbench() {
         true
       );
       setSelectedOverlayId(id);
+      setAutoEditOverlayId(id);
     },
     [updateState]
   );
@@ -576,6 +583,41 @@ export function PdfWorkbench() {
     updateState,
     showToast,
   ]);
+
+  const autoDetectedCount = useMemo(
+    () =>
+      overlays.filter(
+        (o) =>
+          (o.type === "text" ||
+            o.type === "date" ||
+            o.type === "checkmark" ||
+            o.type === "cross") &&
+          o.autoDetected
+      ).length,
+    [overlays]
+  );
+
+  const handleClearAutoDetected = useCallback(() => {
+    updateState(
+      (prev) => ({
+        ...prev,
+        overlays: prev.overlays.filter(
+          (o) =>
+            !(
+              (o.type === "text" ||
+                o.type === "date" ||
+                o.type === "checkmark" ||
+                o.type === "cross") &&
+              o.autoDetected
+            )
+        ),
+      }),
+      true
+    );
+    setSelectedOverlayId(null);
+    setAutoEditOverlayId(null);
+    showToast("info", "Removed all auto-detected fields.");
+  }, [updateState, showToast]);
 
   const handleUpdateOverlay = useCallback(
     (updated: PageOverlay, commitHistory = true) => {
@@ -901,7 +943,7 @@ export function PdfWorkbench() {
           <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-                <ShieldCheck className="h-5 w-5" />
+                <FileCheck2 className="h-5 w-5" />
               </div>
               <div>
                 <div className="text-sm font-bold tracking-tight text-slate-900">
@@ -1086,7 +1128,7 @@ export function PdfWorkbench() {
         {/* Left: Brand & File Info */}
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
-            <ShieldCheck className="h-4 w-4" />
+            <FileCheck2 className="h-4 w-4" />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
@@ -1178,6 +1220,20 @@ export function PdfWorkbench() {
               {isDetectingFields ? "Detecting..." : "Detect Fields"}
             </span>
           </button>
+
+          {autoDetectedCount > 0 && (
+            <button
+              type="button"
+              onClick={handleClearAutoDetected}
+              title="Remove all auto-detected fields"
+              className="flex items-center gap-1 rounded-lg bg-rose-50 px-2 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">
+                Clear Detected ({autoDetectedCount})
+              </span>
+            </button>
+          )}
 
           <div className="mx-1 h-5 w-px bg-slate-200" />
 
@@ -1282,7 +1338,7 @@ export function PdfWorkbench() {
             onClick={() => setIsExportModalOpen(true)}
             className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
           >
-            <ShieldCheck className="h-4 w-4" />
+            <FileCheck2 className="h-4 w-4" />
             Verify & Download
             {requiredUnfilledCount > 0 && (
               <span className="rounded-full bg-rose-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
@@ -1409,6 +1465,8 @@ export function PdfWorkbench() {
                 pendingSignature={pendingSignature}
                 activeFieldName={activeFieldName}
                 selectedOverlayId={selectedOverlayId}
+                autoEditOverlayId={autoEditOverlayId}
+                onConsumeAutoEdit={() => setAutoEditOverlayId(null)}
                 onFocusField={(name) => {
                   setActiveFieldName(name);
                   setSelectedOverlayId(null);
@@ -1456,6 +1514,7 @@ export function PdfWorkbench() {
             onDeleteAcroField={handleDeleteAcroField}
             onRestoreAcroField={handleRestoreAcroField}
             onAutoDetectFields={handleAutoDetectFields}
+            onClearAutoDetected={handleClearAutoDetected}
             isDetectingFields={isDetectingFields}
             onSelectOverlay={(id, pageIndex) => {
               setSelectedOverlayId(id);
@@ -1503,6 +1562,7 @@ export function PdfWorkbench() {
                   onDeleteAcroField={handleDeleteAcroField}
                   onRestoreAcroField={handleRestoreAcroField}
                   onAutoDetectFields={handleAutoDetectFields}
+                  onClearAutoDetected={handleClearAutoDetected}
                   isDetectingFields={isDetectingFields}
                   onSelectOverlay={(id, pageIndex) => {
                     setIsMobileInspectorOpen(false);

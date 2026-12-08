@@ -20,6 +20,8 @@ interface OverlayItemProps {
   pageHeightPx: number;
   scale: number;
   selected: boolean;
+  autoEdit?: boolean;
+  onConsumeAutoEdit?: () => void;
   onSelect: () => void;
   onUpdate: (updated: PageOverlay, commitHistory?: boolean) => void;
   onDuplicate: (overlay: PageOverlay) => void;
@@ -47,6 +49,8 @@ export function OverlayItem({
   pageHeightPx,
   scale,
   selected,
+  autoEdit,
+  onConsumeAutoEdit,
   onSelect,
   onUpdate,
   onDuplicate,
@@ -55,12 +59,13 @@ export function OverlayItem({
 }: OverlayItemProps) {
   const [editing, setEditing] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const isEditing = selected && editing;
+  const isEditing = selected && (editing || Boolean(autoEdit));
 
   useEffect(() => {
     if (isEditing && textareaRef.current) {
       textareaRef.current.focus();
-      textareaRef.current.select();
+      const len = textareaRef.current.value.length;
+      textareaRef.current.setSelectionRange(len, len);
     }
   }, [isEditing]);
 
@@ -95,6 +100,8 @@ export function OverlayItem({
       window.removeEventListener("pointerup", handleUp);
       if (moved) {
         onUpdate(draft, true);
+      } else if (isTextLike) {
+        setEditing(true);
       }
     };
 
@@ -175,10 +182,6 @@ export function OverlayItem({
           e.stopPropagation();
           onSelect();
           onUpdate({ ...overlay, checked: !overlay.checked }, true);
-        } else if (isTextLike && overlay.placeholder && !overlay.text && !isEditing) {
-          e.stopPropagation();
-          onSelect();
-          setEditing(true);
         }
       }}
       className={`group absolute select-none ${
@@ -342,6 +345,113 @@ export function OverlayItem({
             </>
           )}
 
+          {(overlay.type === "checkmark" || overlay.type === "cross") && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  const factor = 0.84;
+                  const minSide = 8 / Math.max(1, pageWidthPx / scale);
+                  const newW = Math.max(minSide, overlay.rect.width * factor);
+                  const newH = Math.max(
+                    8 / Math.max(1, pageHeightPx / scale),
+                    overlay.rect.height * factor
+                  );
+                  const cx = overlay.rect.x + overlay.rect.width / 2;
+                  const cy = overlay.rect.y + overlay.rect.height / 2;
+                  onUpdate(
+                    {
+                      ...overlay,
+                      rect: {
+                        x: Math.max(0, cx - newW / 2),
+                        y: Math.max(0, cy - newH / 2),
+                        width: newW,
+                        height: newH,
+                      },
+                    },
+                    true
+                  );
+                }}
+                className="rounded p-1 text-slate-600 hover:bg-slate-100"
+                title="Smaller mark"
+              >
+                <Minus className="h-3.5 w-3.5" />
+              </button>
+              <span className="min-w-8 text-center text-[11px] font-medium text-slate-700">
+                {Math.round((overlay.rect.width * pageWidthPx) / scale)}pt
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  const factor = 1.18;
+                  const newW = Math.min(0.25, overlay.rect.width * factor);
+                  const newH = Math.min(0.25, overlay.rect.height * factor);
+                  const cx = overlay.rect.x + overlay.rect.width / 2;
+                  const cy = overlay.rect.y + overlay.rect.height / 2;
+                  onUpdate(
+                    {
+                      ...overlay,
+                      rect: {
+                        x: Math.max(0, Math.min(1 - newW, cx - newW / 2)),
+                        y: Math.max(0, Math.min(1 - newH, cy - newH / 2)),
+                        width: newW,
+                        height: newH,
+                      },
+                    },
+                    true
+                  );
+                }}
+                className="rounded p-1 text-slate-600 hover:bg-slate-100"
+                title="Larger mark"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
+
+              <div className="mx-0.5 h-4 w-px bg-slate-200" />
+
+              {[
+                { label: "Thin", val: 1.3 },
+                { label: "Med", val: 1.8 },
+                { label: "Bold", val: 2.6 },
+              ].map((w) => (
+                <button
+                  key={w.label}
+                  type="button"
+                  onClick={() =>
+                    onUpdate({ ...overlay, strokeWidth: w.val }, true)
+                  }
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                    Math.abs((overlay.strokeWidth || 1.8) - w.val) < 0.2
+                      ? "bg-blue-100 text-blue-700"
+                      : "text-slate-600 hover:bg-slate-100"
+                  }`}
+                >
+                  {w.label}
+                </button>
+              ))}
+
+              <div className="mx-0.5 h-4 w-px bg-slate-200" />
+
+              <div className="flex items-center gap-1 px-0.5">
+                {TEXT_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    onClick={() => onUpdate({ ...overlay, color: hex }, true)}
+                    className={`h-3.5 w-3.5 rounded-full border ${
+                      overlay.color === hex
+                        ? "border-slate-900 ring-1 ring-blue-500"
+                        : "border-slate-300"
+                    }`}
+                    style={{ backgroundColor: hex }}
+                    title="Mark color"
+                  />
+                ))}
+              </div>
+              <div className="mx-0.5 h-4 w-px bg-slate-200" />
+            </>
+          )}
+
           {overlay.type === "whiteout" && (
             <>
               <div className="flex items-center gap-1 px-0.5">
@@ -413,11 +523,13 @@ export function OverlayItem({
               onChange={(e) => updateTextOverlay({ text: e.target.value }, false)}
               onBlur={() => {
                 setEditing(false);
+                onConsumeAutoEdit?.();
                 onUpdate(overlay, true);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   setEditing(false);
+                  onConsumeAutoEdit?.();
                   onUpdate(overlay, true);
                 }
               }}
@@ -443,7 +555,7 @@ export function OverlayItem({
                 textAlign: overlay.align,
               }}
             >
-              {overlay.text || overlay.placeholder || "Double-click to type"}
+              {overlay.text || overlay.placeholder || "Click to type"}
             </div>
           )}
         </div>
@@ -463,33 +575,33 @@ export function OverlayItem({
           {overlay.checked !== false && (
             <svg viewBox="0 0 100 100" className="h-full w-full overflow-visible">
               {overlay.type === "checkmark" ? (
-                <polyline
-                  points="16,54 40,78 84,22"
+                <path
+                  d="M 16 55 L 39 78 L 85 22"
                   fill="none"
                   stroke={overlay.color}
-                  strokeWidth="13"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
+                  strokeWidth={Math.max(4, Math.min(16, (overlay.strokeWidth || 1.8) * 4.8))}
+                  strokeLinecap="square"
+                  strokeLinejoin="miter"
                 />
               ) : (
                 <>
                   <line
-                    x1="20"
-                    y1="20"
-                    x2="80"
-                    y2="80"
+                    x1="22"
+                    y1="22"
+                    x2="78"
+                    y2="78"
                     stroke={overlay.color}
-                    strokeWidth="13"
-                    strokeLinecap="round"
+                    strokeWidth={Math.max(4, Math.min(16, (overlay.strokeWidth || 1.8) * 4.8))}
+                    strokeLinecap="butt"
                   />
                   <line
-                    x1="80"
-                    y1="20"
-                    x2="20"
-                    y2="80"
+                    x1="78"
+                    y1="22"
+                    x2="22"
+                    y2="78"
                     stroke={overlay.color}
-                    strokeWidth="13"
-                    strokeLinecap="round"
+                    strokeWidth={Math.max(4, Math.min(16, (overlay.strokeWidth || 1.8) * 4.8))}
+                    strokeLinecap="butt"
                   />
                 </>
               )}

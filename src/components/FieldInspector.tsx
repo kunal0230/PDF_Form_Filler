@@ -41,6 +41,7 @@ interface FieldInspectorProps {
   onDeleteAcroField: (fieldName: string) => void;
   onRestoreAcroField: (fieldName: string) => void;
   onAutoDetectFields?: () => void;
+  onClearAutoDetected?: () => void;
   isDetectingFields?: boolean;
   onSelectOverlay: (id: string, pageIndex: number) => void;
   onDeleteOverlay: (id: string) => void;
@@ -61,6 +62,7 @@ export function FieldInspector({
   onDeleteAcroField,
   onRestoreAcroField,
   onAutoDetectFields,
+  onClearAutoDetected,
   isDetectingFields,
   onSelectOverlay,
   onDeleteOverlay,
@@ -86,6 +88,14 @@ export function FieldInspector({
       );
     });
   }, [activeFields, acroValues, filter, query]);
+
+  const autoDetectedCount = useMemo(
+    () =>
+      overlays.filter(
+        (o) => (o.type === "text" || o.type === "date" || o.type === "checkmark" || o.type === "cross") && o.autoDetected
+      ).length,
+    [overlays]
+  );
 
   const filledCount = useMemo(
     () => activeFields.filter((f) => isAcroFieldFilled(f, acroValues)).length,
@@ -411,6 +421,20 @@ export function FieldInspector({
 
       {tab === "overlays" && (
         <div className="flex-1 space-y-2 overflow-y-auto p-3">
+          {autoDetectedCount > 0 && onClearAutoDetected && (
+            <div className="flex items-center justify-between rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-[11px]">
+              <span className="font-medium text-indigo-900">
+                {autoDetectedCount} auto-detected
+              </span>
+              <button
+                type="button"
+                onClick={onClearAutoDetected}
+                className="rounded bg-white px-2 py-0.5 font-semibold text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50"
+              >
+                Remove All
+              </button>
+            </div>
+          )}
           {overlays.length === 0 ? (
             <p className="py-8 text-center text-xs text-slate-500">
               No added text boxes, checkmarks, or signatures yet.

@@ -66,6 +66,7 @@ export interface TextOverlay extends BaseOverlay {
   type: "text" | "date";
   text: string;
   placeholder?: string;
+  autoDetected?: boolean;
   fontSize: number; // in PDF points
   fontFamily: OverlayFontFamily;
   bold: boolean;
@@ -80,6 +81,7 @@ export interface MarkOverlay extends BaseOverlay {
   strokeWidth: number;
   /** Undefined or true = drawn; false = empty detected checkbox waiting to be clicked */
   checked?: boolean;
+  autoDetected?: boolean;
   label?: string;
 }
 

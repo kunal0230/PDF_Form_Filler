@@ -501,8 +501,9 @@ export async function detectFieldsOnPage(
         pageIndex: pageMeta.pageIndex,
         rect: cand.rect,
         color: "#0f172a",
-        strokeWidth: 2,
+        strokeWidth: 1.8,
         checked: false,
+        autoDetected: true,
         label: cand.label ?? "Detected checkbox",
       };
     }
@@ -524,6 +525,7 @@ export async function detectFieldsOnPage(
       rect: cand.rect,
       text: "",
       placeholder: cand.label ? cand.label : "Click to type",
+      autoDetected: true,
       fontSize,
       fontFamily: "sans",
       bold: false,

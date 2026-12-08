@@ -5,7 +5,7 @@ export interface SavedSignature {
   createdAt: number;
 }
 
-const STORAGE_KEY = "formshield_saved_signatures_v1";
+const STORAGE_KEY = "pdf_form_filler_saved_signatures_v1";
 const MAX_SAVED = 6;
 
 export function getSavedSignatures(): SavedSignature[] {
