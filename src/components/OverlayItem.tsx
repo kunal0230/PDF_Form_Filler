@@ -124,6 +124,7 @@ export function OverlayItem({
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
       onSnapGuidesChange([]);
       if (moved) {
         onUpdate(draft, true);
@@ -134,6 +135,7 @@ export function OverlayItem({
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   };
 
   const startResize = (e: React.PointerEvent) => {
@@ -198,12 +200,14 @@ export function OverlayItem({
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
       onSnapGuidesChange([]);
       onUpdate(draft, true);
     };
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   };
 
   const isTextLike = overlay.type === "text" || overlay.type === "date";
@@ -239,7 +243,7 @@ export function OverlayItem({
       }}
       className={`group absolute select-none ${
         selected
-          ? "z-30 ring-2 ring-blue-600 ring-offset-1"
+          ? `z-30 ring-2 ring-blue-600 ring-offset-1 ${!isEditing ? "touch-none" : ""}`
           : overlay.type === "whiteout"
           ? "z-15 hover:ring-1 hover:ring-blue-400/80"
           : isTextLike && overlay.placeholder && !overlay.text
@@ -247,11 +251,11 @@ export function OverlayItem({
           : "z-20 hover:ring-1 hover:ring-blue-400/80"
       } ${isEditing ? "cursor-text" : (overlay.type === "checkmark" || overlay.type === "cross") && overlay.checked !== undefined ? "cursor-pointer" : "cursor-move"}`}
     >
-      {/* Floating toolbar when selected */}
+      {/* Floating toolbar when selected (desktop/tablet; mobile uses bottom MobileSelectionBar) */}
       {selected && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="absolute -top-10 left-0 z-40 flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 whitespace-nowrap shadow-lg"
+          className="absolute -top-10 left-0 z-40 hidden items-center gap-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 whitespace-nowrap shadow-lg md:flex"
         >
           {isTextLike && (
             <>
@@ -691,13 +695,15 @@ export function OverlayItem({
         />
       )}
 
-      {/* Resize handle */}
+      {/* Resize handle (larger touch hit area on mobile) */}
       {selected && (
         <div
           onPointerDown={startResize}
-          className="absolute -right-1.5 -bottom-1.5 h-3.5 w-3.5 cursor-nwse-resize rounded-xs border border-white bg-blue-600 shadow"
+          className="absolute -right-3 -bottom-3 flex h-7 w-7 touch-none cursor-nwse-resize items-center justify-center md:-right-1.5 md:-bottom-1.5 md:h-3.5 md:w-3.5"
           title="Drag to resize"
-        />
+        >
+          <span className="h-3.5 w-3.5 rounded-xs border border-white bg-blue-600 shadow" />
+        </div>
       )}
     </div>
   );

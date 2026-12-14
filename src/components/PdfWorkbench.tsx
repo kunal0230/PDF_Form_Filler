@@ -14,6 +14,9 @@ import {
   FilePlus2,
   FileUp,
   FolderOpen,
+  ListChecks,
+  Maximize2,
+  MoreVertical,
   MousePointer,
   PenTool,
   Redo2,
@@ -58,8 +61,24 @@ import {
 } from "@/lib/storage/jsonProfile";
 import { ExportModal } from "./ExportModal";
 import { FieldInspector } from "./FieldInspector";
+import { MobileSelectionBar } from "./MobileSelectionBar";
 import { PdfPageView, type ActiveTool } from "./PdfPageView";
 import { SignatureModal } from "./SignatureModal";
+
+function computeFitScale(pageWidthPt: number): number {
+  if (typeof window === "undefined") return 1.1;
+  const w = window.innerWidth;
+  if (w < 768) {
+    const avail = Math.max(260, w - 24);
+    return Math.max(0.45, Math.min(1.25, Number((avail / pageWidthPt).toFixed(2))));
+  }
+  if (w < 1024) {
+    const avail = Math.max(320, w - 368);
+    return Math.max(0.55, Math.min(1.25, Number((avail / pageWidthPt).toFixed(2))));
+  }
+  const avail = Math.max(320, w - 520);
+  return Math.max(0.65, Math.min(1.25, Number((avail / pageWidthPt).toFixed(2))));
+}
 
 function formatTodayIso(): string {
   const now = new Date();
@@ -106,6 +125,7 @@ export function PdfWorkbench() {
   const [isSignatureModalOpen, setIsSignatureModalOpen] = useState(false);
   const [isExportModalOpen, setIsExportModalOpen] = useState(false);
   const [isMobileInspectorOpen, setIsMobileInspectorOpen] = useState(false);
+  const [isMobileMoreOpen, setIsMobileMoreOpen] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [isDetectingFields, setIsDetectingFields] = useState(false);
   const [dismissDetectBanner, setDismissDetectBanner] = useState(false);
@@ -195,16 +215,9 @@ export function PdfWorkbench() {
         const initialAcro = restoredState?.acroValues ?? meta.initialValues;
         const initialOverlays = restoredState?.overlays ?? [];
 
-        // Auto-fit scale nicely on smaller viewports
+        // Auto-fit scale nicely on phone, tablet, and desktop viewports
         const firstPageWidth = meta.pages[0]?.visualWidth ?? 612;
-        const availWidth =
-          typeof window !== "undefined"
-            ? Math.max(320, window.innerWidth - 520)
-            : 760;
-        const idealScale = Math.max(
-          0.65,
-          Math.min(1.25, Number((availWidth / firstPageWidth).toFixed(2)))
-        );
+        const idealScale = computeFitScale(firstPageWidth);
 
         setPdfBytes(new Uint8Array(bytes));
         setDocMeta(meta);
@@ -1210,11 +1223,209 @@ export function PdfWorkbench() {
   const requiredUnfilledCount = validationIssues.filter(
     (i) => i.severity === "error"
   ).length;
+  const selectedOverlay = selectedOverlayId
+    ? overlays.find((o) => o.id === selectedOverlayId) ?? null
+    : null;
+  const selectedOverlayPageWidth = selectedOverlay
+    ? docMeta.pages[selectedOverlay.pageIndex]?.visualWidth ?? 612
+    : 612;
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-slate-100 text-slate-900">
-      {/* Top Toolbar */}
-      <header className="z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 shadow-2xs">
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-100 text-slate-900">
+      {/* Mobile Compact Header (< md) */}
+      <header className="relative z-30 flex items-center justify-between gap-2 border-b border-slate-200 bg-white px-2.5 py-2 shadow-2xs md:hidden">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+            <FileCheck2 className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-xs font-semibold text-slate-900">
+              {docMeta.fileName}
+            </div>
+            <div className="flex items-center gap-1.5 text-[10px] text-slate-500">
+              {docMeta.pageCount > 1 ? (
+                <select
+                  aria-label="Jump to page"
+                  value={currentPage}
+                  onChange={(e) => scrollToPage(Number(e.target.value) - 1)}
+                  className="rounded bg-slate-100 px-1 py-0.5 text-[10px] font-semibold text-slate-700 outline-none"
+                >
+                  {docMeta.pages.map((p) => (
+                    <option key={p.pageIndex} value={p.pageIndex + 1}>
+                      Page {p.pageIndex + 1}/{docMeta.pageCount}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <span>1 page</span>
+              )}
+              {saveStatus === "saved" && (
+                <span className="text-emerald-600">• Saved</span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            disabled={history.past.length === 0}
+            onClick={handleUndo}
+            aria-label="Undo"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+          >
+            <Undo2 className="h-4 w-4" />
+          </button>
+          <button
+            type="button"
+            disabled={history.future.length === 0}
+            onClick={handleRedo}
+            aria-label="Redo"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 disabled:opacity-35"
+          >
+            <Redo2 className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setIsMobileMoreOpen((v) => !v)}
+            aria-label="More options"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700"
+          >
+            <MoreVertical className="h-4 w-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setExportWarnings([]);
+              setIsExportModalOpen(true);
+            }}
+            className="flex h-8 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-xs"
+          >
+            <FileCheck2 className="h-3.5 w-3.5" />
+            <span>Export</span>
+            {requiredUnfilledCount > 0 && (
+              <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
+                {requiredUnfilledCount}
+              </span>
+            )}
+          </button>
+        </div>
+
+        {/* Mobile More Popover */}
+        {isMobileMoreOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-40"
+              onClick={() => setIsMobileMoreOpen(false)}
+            />
+            <div className="absolute top-12 right-2.5 z-50 w-56 rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
+              <div className="flex items-center justify-between border-b border-slate-100 px-2.5 py-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setScale((s) => Math.max(0.4, Number((s - 0.15).toFixed(2))))
+                  }
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-700"
+                  aria-label="Zoom out"
+                >
+                  <ZoomOut className="h-3.5 w-3.5" />
+                </button>
+                <span className="text-xs font-semibold text-slate-700">
+                  {Math.round(scale * 100)}%
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setScale((s) => Math.min(2.2, Number((s + 0.15).toFixed(2))))
+                  }
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-700"
+                  aria-label="Zoom in"
+                >
+                  <ZoomIn className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScale(
+                      computeFitScale(docMeta.pages[0]?.visualWidth ?? 612)
+                    );
+                    setIsMobileMoreOpen(false);
+                  }}
+                  className="rounded-lg border border-slate-200 px-2 py-1 text-[11px] font-medium text-slate-700"
+                >
+                  Fit
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={isDetectingFields}
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  handleAutoDetectFields();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-indigo-700 hover:bg-indigo-50"
+              >
+                <ScanSearch className="h-4 w-4" />
+                {isDetectingFields ? "Detecting..." : "Auto-Detect Fields"}
+              </button>
+              {autoDetectedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMobileMoreOpen(false);
+                    handleClearAutoDetected();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-rose-600 hover:bg-rose-50"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Clear Detected ({autoDetectedCount})
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  handleExportJson();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FileCode2 className="h-4 w-4" />
+                Save Answers (JSON)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  jsonInputRef.current?.click();
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FolderOpen className="h-4 w-4" />
+                Load Answers (JSON)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMoreOpen(false);
+                  setDocMeta(null);
+                  setPdfBytes(null);
+                  setActiveTool("select");
+                  loadActiveDraft().then((d) => setSavedDraft(d));
+                }}
+                className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <FilePlus2 className="h-4 w-4" />
+                Open Another PDF
+              </button>
+            </div>
+          </>
+        )}
+      </header>
+
+      {/* Desktop & Tablet Top Toolbar (md+) — preserves existing Desktop UI */}
+      <header className="z-30 hidden flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-2 shadow-2xs md:flex">
         {/* Left: Brand & File Info */}
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
@@ -1350,7 +1561,7 @@ export function PdfWorkbench() {
 
           <button
             type="button"
-            onClick={() => setScale((s) => Math.max(0.5, Number((s - 0.15).toFixed(2))))}
+            onClick={() => setScale((s) => Math.max(0.45, Number((s - 0.15).toFixed(2))))}
             title="Zoom out"
             className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900"
           >
@@ -1367,6 +1578,31 @@ export function PdfWorkbench() {
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
+          <button
+            type="button"
+            onClick={() =>
+              setScale(computeFitScale(docMeta.pages[0]?.visualWidth ?? 612))
+            }
+            title="Fit page width"
+            className="rounded-lg p-1.5 text-slate-600 hover:bg-white hover:text-slate-900 lg:hidden"
+          >
+            <Maximize2 className="h-3.5 w-3.5" />
+          </button>
+
+          {docMeta.pageCount > 1 && (
+            <select
+              aria-label="Jump to page"
+              value={currentPage}
+              onChange={(e) => scrollToPage(Number(e.target.value) - 1)}
+              className="ml-1 rounded-lg border border-slate-200 bg-white px-1.5 py-1 text-[11px] font-medium text-slate-700 outline-none lg:hidden"
+            >
+              {docMeta.pages.map((p) => (
+                <option key={p.pageIndex} value={p.pageIndex + 1}>
+                  P{p.pageIndex + 1}/{docMeta.pageCount}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
 
         {/* Right: JSON Data, New File, Verify & Export */}
@@ -1539,9 +1775,9 @@ export function PdfWorkbench() {
         {/* Center PDF Pages Viewport */}
         <main
           ref={viewportContainerRef}
-          className="flex-1 overflow-auto bg-slate-200/75 px-4 py-6 sm:px-8"
+          className="flex-1 overflow-auto bg-slate-200/75 px-3 py-4 sm:px-6 sm:py-6 md:px-8"
         >
-          <div className="mx-auto flex max-w-5xl flex-col gap-8 pb-16">
+          <div className="mx-auto flex max-w-5xl flex-col gap-6 pb-32 sm:gap-8 md:pb-16">
             {docMeta.pages.map((pageMeta) => (
               <PdfPageView
                 key={`${docMeta.fingerprint}-${pageMeta.pageIndex}`}
@@ -1625,17 +1861,18 @@ export function PdfWorkbench() {
               className="flex-1"
               onClick={() => setIsMobileInspectorOpen(false)}
             />
-            <div className="flex h-full flex-col bg-white shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-200 px-3 py-2">
-                <span className="text-xs font-semibold text-slate-800">
-                  Field Inspector
+            <div className="flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
+              <div className="flex items-center justify-between border-b border-slate-200 px-3.5 py-2.5">
+                <span className="text-sm font-semibold text-slate-800">
+                  Fields & Items
                 </span>
                 <button
                   type="button"
                   onClick={() => setIsMobileInspectorOpen(false)}
-                  className="rounded p-1 text-slate-500 hover:bg-slate-100"
+                  className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100"
+                  aria-label="Close fields drawer"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-5 w-5" />
                 </button>
               </div>
               <div className="min-h-0 flex-1">
@@ -1647,6 +1884,7 @@ export function PdfWorkbench() {
                   issues={validationIssues}
                   activeFieldName={activeFieldName}
                   selectedOverlayId={selectedOverlayId}
+                  isMobileDrawer
                   onJumpToField={(name, pageIdx) => {
                     setIsMobileInspectorOpen(false);
                     handleJumpToField(name, pageIdx);
@@ -1663,6 +1901,7 @@ export function PdfWorkbench() {
                     setActiveFieldName(null);
                     scrollToPage(pageIndex);
                   }}
+                  onUpdateOverlay={handleUpdateOverlay}
                   onDeleteOverlay={handleDeleteOverlay}
                 />
               </div>
@@ -1671,10 +1910,76 @@ export function PdfWorkbench() {
         )}
       </div>
 
+      {/* Mobile Selected Overlay Controls + Thumb-Zone Bottom Dock (< md) */}
+      <div className="z-30 shrink-0 md:hidden">
+        {selectedOverlay && (
+          <MobileSelectionBar
+            overlay={selectedOverlay}
+            pageWidthPt={selectedOverlayPageWidth}
+            onUpdate={handleUpdateOverlay}
+            onDuplicate={handleDuplicateOverlay}
+            onDelete={handleDeleteOverlay}
+            onTypeOver={handleTypeOverWhiteout}
+            onDeselect={() => setSelectedOverlayId(null)}
+          />
+        )}
+        <nav
+          aria-label="Mobile editing tools"
+          className="flex items-center justify-between gap-1 border-t border-slate-200 bg-white px-2 pt-1.5 pb-[max(0.45rem,env(safe-area-inset-bottom))]"
+        >
+          <MobileDockButton
+            active={activeTool === "select"}
+            onClick={() => setActiveTool("select")}
+            icon={<MousePointer className="h-4 w-4" />}
+            label="Fill"
+          />
+          <MobileDockButton
+            active={activeTool === "text"}
+            onClick={() => setActiveTool("text")}
+            icon={<Type className="h-4 w-4" />}
+            label="Text"
+          />
+          <MobileDockButton
+            active={activeTool === "date"}
+            onClick={() => setActiveTool("date")}
+            icon={<Calendar className="h-4 w-4" />}
+            label="Date"
+          />
+          <MobileDockButton
+            active={activeTool === "checkmark"}
+            onClick={() => setActiveTool("checkmark")}
+            icon={<Check className="h-4 w-4" />}
+            label="Check"
+          />
+          <MobileDockButton
+            active={activeTool === "whiteout"}
+            onClick={() => setActiveTool("whiteout")}
+            icon={<Eraser className="h-4 w-4" />}
+            label="Erase"
+          />
+          <MobileDockButton
+            active={activeTool === "signature"}
+            onClick={() => setIsSignatureModalOpen(true)}
+            icon={<PenTool className="h-4 w-4" />}
+            label="Sign"
+          />
+          <button
+            type="button"
+            onClick={() => setIsMobileInspectorOpen(true)}
+            className="flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium text-slate-700 hover:bg-slate-100"
+          >
+            <ListChecks className="h-4 w-4 text-blue-600" />
+            <span>
+              Fields{activeFieldCount > 0 ? ` ${filledFieldCount}/${activeFieldCount}` : ""}
+            </span>
+          </button>
+        </nav>
+      </div>
+
       {/* Toast */}
       {toast && (
         <div
-          className={`fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-lg ${
+          className={`fixed bottom-24 left-1/2 z-50 w-max max-w-[90vw] -translate-x-1/2 rounded-xl px-4 py-2.5 text-center text-xs font-semibold shadow-lg md:bottom-5 ${
             toast.type === "error"
               ? "bg-rose-600 text-white"
               : toast.type === "success"
@@ -1717,6 +2022,33 @@ export function PdfWorkbench() {
         />
       )}
     </div>
+  );
+}
+
+function MobileDockButton({
+  active,
+  onClick,
+  icon,
+  label,
+}: {
+  active: boolean;
+  onClick: () => void;
+  icon: React.ReactNode;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex flex-1 flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
+        active
+          ? "bg-blue-600 text-white shadow-2xs"
+          : "text-slate-700 hover:bg-slate-100"
+      }`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
   );
 }
 

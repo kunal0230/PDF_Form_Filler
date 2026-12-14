@@ -43,7 +43,9 @@ interface FieldInspectorProps {
   onAutoDetectFields?: () => void;
   onClearAutoDetected?: () => void;
   isDetectingFields?: boolean;
+  isMobileDrawer?: boolean;
   onSelectOverlay: (id: string, pageIndex: number) => void;
+  onUpdateOverlay?: (updated: PageOverlay, commitHistory?: boolean) => void;
   onDeleteOverlay: (id: string) => void;
 }
 
@@ -64,7 +66,9 @@ export function FieldInspector({
   onAutoDetectFields,
   onClearAutoDetected,
   isDetectingFields,
+  isMobileDrawer = false,
   onSelectOverlay,
+  onUpdateOverlay,
   onDeleteOverlay,
 }: FieldInspectorProps) {
   const [query, setQuery] = useState("");
@@ -120,7 +124,13 @@ export function FieldInspector({
   };
 
   return (
-    <aside className="flex h-full w-80 shrink-0 flex-col border-l border-slate-200 bg-white">
+    <aside
+      className={`flex h-full flex-col bg-white ${
+        isMobileDrawer
+          ? "w-full"
+          : "w-80 shrink-0 border-l border-slate-200"
+      }`}
+    >
       {/* Header Tabs */}
       <div className="flex border-b border-slate-200 px-3 pt-2.5">
         <button
@@ -159,7 +169,7 @@ export function FieldInspector({
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search form fields..."
-                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pr-2.5 pl-8 text-xs text-slate-900 outline-none focus:border-blue-500 focus:bg-white"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pr-2.5 pl-8 text-base text-slate-900 outline-none focus:border-blue-500 focus:bg-white md:py-1.5 md:text-xs"
               />
             </div>
             <div className="flex gap-1">
@@ -220,8 +230,10 @@ export function FieldInspector({
                 return (
                   <div
                     key={field.name}
-                    onClick={() => onJumpToField(field.name, pageIndex)}
-                    className={`cursor-pointer rounded-xl border p-2.5 transition ${
+                    onClick={() => {
+                      if (!isMobileDrawer) onJumpToField(field.name, pageIndex);
+                    }}
+                    className={`rounded-xl border p-3 transition md:cursor-pointer md:p-2.5 ${
                       isActive
                         ? "border-blue-500 bg-blue-50/40 ring-1 ring-blue-200"
                         : field.required && !filled
@@ -233,7 +245,7 @@ export function FieldInspector({
                       <div className="flex min-w-0 items-center gap-1.5">
                         {fieldIcon(field.type)}
                         <span
-                          className="truncate text-xs font-medium text-slate-800"
+                          className="truncate text-sm font-medium text-slate-800 md:text-xs"
                           title={field.name}
                         >
                           {field.label}
@@ -248,20 +260,28 @@ export function FieldInspector({
                         )}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">
-                          P{pageIndex + 1}
-                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onJumpToField(field.name, pageIndex);
+                          }}
+                          className="rounded bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-blue-50 hover:text-blue-700 md:px-1.5 md:py-0.5 md:text-[10px]"
+                          title="Jump to field on page"
+                        >
+                          P{pageIndex + 1} ↗
+                        </button>
                         <button
                           type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             onDeleteAcroField(field.name);
                           }}
-                          className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600 md:p-0.5"
                           title="Delete this form field"
                           aria-label={`Delete field ${field.label}`}
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <Trash2 className="h-3.5 w-3.5 md:h-3 md:w-3" />
                         </button>
                       </div>
                     </div>
@@ -286,7 +306,7 @@ export function FieldInspector({
                                 )
                               }
                               placeholder="Enter text..."
-                              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-blue-500"
+                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-base text-slate-900 outline-none focus:border-blue-500 md:px-2 md:py-1 md:text-xs"
                             />
                           ) : (
                             <input
@@ -305,7 +325,7 @@ export function FieldInspector({
                                 )
                               }
                               placeholder="Enter value..."
-                              className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-blue-500"
+                              className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-base text-slate-900 outline-none focus:border-blue-500 md:px-2 md:py-1 md:text-xs"
                             />
                           )}
                           {field.maxLength !== undefined && (
@@ -371,7 +391,7 @@ export function FieldInspector({
                           onChange={(e) =>
                             onChangeAcroField(field.name, e.target.value, true)
                           }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-900 outline-none focus:border-blue-500"
+                          className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-base text-slate-900 outline-none focus:border-blue-500 md:px-2 md:py-1 md:text-xs"
                         >
                           <option value="">— Select —</option>
                           {(field.options ?? []).map((opt) => (
@@ -443,42 +463,93 @@ export function FieldInspector({
             overlays.map((item) => (
               <div
                 key={item.id}
-                onClick={() => onSelectOverlay(item.id, item.pageIndex)}
-                className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border p-2.5 transition ${
+                onClick={() => {
+                  if (!isMobileDrawer) onSelectOverlay(item.id, item.pageIndex);
+                }}
+                className={`rounded-xl border p-2.5 transition md:cursor-pointer ${
                   selectedOverlayId === item.id
                     ? "border-blue-500 bg-blue-50/40"
                     : "border-slate-200 bg-white hover:border-slate-300"
                 }`}
               >
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 capitalize">
-                    <span>{item.type}</span>
-                    <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500">
-                      P{item.pageIndex + 1}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-slate-800 capitalize">
+                    <span>
+                      {(item.type === "text" || item.type === "date") &&
+                      item.placeholder
+                        ? item.placeholder
+                        : item.type}
                     </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onSelectOverlay(item.id, item.pageIndex);
+                      }}
+                      className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600 hover:bg-blue-50 hover:text-blue-700"
+                    >
+                      P{item.pageIndex + 1} ↗
+                    </button>
                   </div>
-                  {(item.type === "text" || item.type === "date") && (
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                      {item.text || "(empty)"}
-                    </p>
-                  )}
-                  {item.type === "signature" && (
-                    <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                      {item.label ?? "Signature"}
-                    </p>
-                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onDeleteOverlay(item.id);
+                    }}
+                    className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                    title="Remove item"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteOverlay(item.id);
-                  }}
-                  className="rounded-lg p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                  title="Remove item"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+
+                {(item.type === "text" || item.type === "date") && onUpdateOverlay ? (
+                  <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>
+                    <input
+                      type="text"
+                      value={item.text}
+                      placeholder={item.placeholder ?? "Enter text..."}
+                      onChange={(e) =>
+                        onUpdateOverlay({ ...item, text: e.target.value }, false)
+                      }
+                      onBlur={() => onUpdateOverlay(item, true)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-base text-slate-900 outline-none focus:border-blue-500 md:px-2 md:py-1 md:text-xs"
+                    />
+                  </div>
+                ) : (item.type === "text" || item.type === "date") ? (
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                    {item.text || "(empty)"}
+                  </p>
+                ) : null}
+
+                {(item.type === "checkmark" || item.type === "cross") &&
+                  item.checked !== undefined &&
+                  onUpdateOverlay && (
+                    <label
+                      className="mt-1.5 flex cursor-pointer items-center gap-2 text-xs text-slate-700"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={item.checked}
+                        onChange={(e) =>
+                          onUpdateOverlay(
+                            { ...item, checked: e.target.checked },
+                            true
+                          )
+                        }
+                        className="rounded border-slate-300 text-blue-600"
+                      />
+                      {item.label ?? "Checked"}
+                    </label>
+                  )}
+
+                {item.type === "signature" && (
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                    {item.label ?? "Signature"}
+                  </p>
+                )}
               </div>
             ))
           )}

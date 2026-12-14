@@ -193,6 +193,7 @@ export function PdfPageView({
     const handleUp = () => {
       window.removeEventListener("pointermove", handleMove);
       window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
       setDrawBoxPreview(null);
       if (currentRect.width * rect.width > 8 && currentRect.height * rect.height > 8) {
         onPlaceRectOverlay(pageMeta.pageIndex, currentRect);
@@ -203,6 +204,7 @@ export function PdfPageView({
 
     window.addEventListener("pointermove", handleMove);
     window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   };
 
   const handleSurfaceClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -280,7 +282,9 @@ export function PdfPageView({
         <div
           onPointerDown={handleSurfacePointerDown}
           onClick={handleSurfaceClick}
-          className={`absolute inset-0 ${placementCursor}`}
+          className={`absolute inset-0 ${placementCursor} ${
+            activeTool === "whiteout" ? "touch-none" : ""
+          }`}
         >
           {/* Drag-to-erase live preview */}
           {drawBoxPreview && (
