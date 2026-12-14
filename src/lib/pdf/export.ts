@@ -74,11 +74,44 @@ function wrapTextLines(
     for (const token of words) {
       const candidate = currentLine + token;
       const width = font.widthOfTextAtSize(candidate, fontSize);
-      if (width <= safeMaxWidth || currentLine.trim() === "") {
+      if (width <= safeMaxWidth) {
         currentLine = candidate;
-      } else {
+      } else if (currentLine.trim() !== "") {
         lines.push(currentLine.trimEnd());
-        currentLine = token.trimStart();
+        const trimmed = token.trimStart();
+        if (font.widthOfTextAtSize(trimmed, fontSize) <= safeMaxWidth) {
+          currentLine = trimmed;
+        } else {
+          // Break single oversized token (e.g. URL or long ID) across lines
+          let chunk = "";
+          for (const ch of trimmed) {
+            if (
+              font.widthOfTextAtSize(chunk + ch, fontSize) <= safeMaxWidth ||
+              chunk === ""
+            ) {
+              chunk += ch;
+            } else {
+              lines.push(chunk);
+              chunk = ch;
+            }
+          }
+          currentLine = chunk;
+        }
+      } else {
+        // currentLine is empty/whitespace and single token exceeds safeMaxWidth
+        let chunk = "";
+        for (const ch of token.trimStart()) {
+          if (
+            font.widthOfTextAtSize(chunk + ch, fontSize) <= safeMaxWidth ||
+            chunk === ""
+          ) {
+            chunk += ch;
+          } else {
+            lines.push(chunk);
+            chunk = ch;
+          }
+        }
+        currentLine = chunk;
       }
     }
 
@@ -344,7 +377,7 @@ export async function exportFilledPdf(
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         const vyBaseline = vy + padY + fontSize * 0.85 + i * lineHeight;
-        if (vyBaseline > vy + vh + fontSize * 0.25) break;
+        if (i > 0 && vyBaseline > vy + vh + fontSize * 0.25) break;
 
         let vxStart = vx + padX;
         if (overlay.align === "center") {

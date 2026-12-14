@@ -12,7 +12,11 @@ import {
 interface SignatureModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onSelectSignature: (dataUrl: string, label?: string) => void;
+  onSelectSignature: (
+    dataUrl: string,
+    label?: string,
+    aspectRatio?: number
+  ) => void;
 }
 
 const INK_COLORS = [
@@ -28,7 +32,9 @@ const SIGNATURE_FONTS = [
   { name: "Executive Sans", css: "system-ui, -apple-system, sans-serif", italic: false },
 ];
 
-function trimTransparentCanvas(source: HTMLCanvasElement): string | null {
+function trimTransparentCanvas(
+  source: HTMLCanvasElement
+): { dataUrl: string; aspectRatio: number } | null {
   const ctx = source.getContext("2d");
   if (!ctx) return null;
   const { width, height } = source;
@@ -66,7 +72,10 @@ function trimTransparentCanvas(source: HTMLCanvasElement): string | null {
   const outCtx = out.getContext("2d");
   if (!outCtx) return null;
   outCtx.drawImage(source, cropX, cropY, cropW, cropH, 0, 0, cropW, cropH);
-  return out.toDataURL("image/png");
+  return {
+    dataUrl: out.toDataURL("image/png"),
+    aspectRatio: cropW / Math.max(1, cropH),
+  };
 }
 
 export function SignatureModal({
@@ -79,7 +88,11 @@ export function SignatureModal({
   const [hasDrawn, setHasDrawn] = useState(false);
   const [typedText, setTypedText] = useState("");
   const [fontIdx, setFontIdx] = useState(0);
-  const [uploadPreview, setUploadPreview] = useState<string | null>(null);
+  const [uploadPreview, setUploadPreview] = useState<{
+    dataUrl: string;
+    aspectRatio: number;
+  } | null>(null);
+  const [rawUploadDataUrl, setRawUploadDataUrl] = useState<string | null>(null);
   const [removeWhiteBg, setRemoveWhiteBg] = useState(true);
   const [saveForReuse, setSaveForReuse] = useState(true);
   const [savedList, setSavedList] = useState<SavedSignature[]>(() =>
@@ -172,7 +185,10 @@ export function SignatureModal({
     lastPointRef.current = null;
   };
 
-  const renderTypedSignatureDataUrl = (): string | null => {
+  const renderTypedSignatureDataUrl = (): {
+    dataUrl: string;
+    aspectRatio: number;
+  } | null => {
     const text = typedText.trim();
     if (!text) return null;
     const offscreen = document.createElement("canvas");
@@ -197,6 +213,46 @@ export function SignatureModal({
     return trimTransparentCanvas(offscreen);
   };
 
+  const renderUploadPreview = (rawSrc: string, stripWhite: boolean) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 900;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const c = document.createElement("canvas");
+      c.width = w;
+      c.height = h;
+      const ctx = c.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, w, h);
+
+      if (stripWhite) {
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i];
+          const g = d[i + 1];
+          const b = d[i + 2];
+          if (r > 218 && g > 218 && b > 218) {
+            d[i + 3] = 0;
+          }
+        }
+        ctx.putImageData(imgData, 0, 0);
+      }
+
+      const trimmed = trimTransparentCanvas(c);
+      setUploadPreview(
+        trimmed ?? {
+          dataUrl: c.toDataURL("image/png"),
+          aspectRatio: w / Math.max(1, h),
+        }
+      );
+    };
+    img.onerror = () => setUploadError("Could not decode the uploaded image.");
+    img.src = rawSrc;
+  };
+
   const processUploadedFile = (file: File) => {
     setUploadError(null);
     if (!file.type.startsWith("image/")) {
@@ -210,63 +266,34 @@ export function SignatureModal({
 
     const reader = new FileReader();
     reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const maxDim = 900;
-        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
-        const c = document.createElement("canvas");
-        c.width = w;
-        c.height = h;
-        const ctx = c.getContext("2d");
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, w, h);
-
-        if (removeWhiteBg) {
-          const imgData = ctx.getImageData(0, 0, w, h);
-          const d = imgData.data;
-          for (let i = 0; i < d.length; i += 4) {
-            const r = d[i];
-            const g = d[i + 1];
-            const b = d[i + 2];
-            if (r > 218 && g > 218 && b > 218) {
-              d[i + 3] = 0;
-            }
-          }
-          ctx.putImageData(imgData, 0, 0);
-        }
-
-        const trimmed = trimTransparentCanvas(c);
-        setUploadPreview(trimmed ?? c.toDataURL("image/png"));
-      };
-      img.onerror = () => setUploadError("Could not decode the uploaded image.");
-      img.src = String(reader.result);
+      const src = String(reader.result);
+      setRawUploadDataUrl(src);
+      renderUploadPreview(src, removeWhiteBg);
     };
     reader.readAsDataURL(file);
   };
 
   const handleConfirm = () => {
-    let dataUrl: string | null = null;
+    let resolved: { dataUrl: string; aspectRatio: number } | null = null;
     let label = "Signature";
 
     if (tab === "draw") {
       if (!canvasRef.current || !hasDrawn) return;
-      dataUrl = trimTransparentCanvas(canvasRef.current);
+      resolved = trimTransparentCanvas(canvasRef.current);
       label = "Drawn Signature";
     } else if (tab === "type") {
-      dataUrl = renderTypedSignatureDataUrl();
+      resolved = renderTypedSignatureDataUrl();
       label = typedText.trim() || "Typed Signature";
     } else {
-      dataUrl = uploadPreview;
+      resolved = uploadPreview;
       label = "Uploaded Signature";
     }
 
-    if (!dataUrl) return;
+    if (!resolved) return;
     if (saveForReuse) {
-      setSavedList(saveSignatureToStorage(label, dataUrl));
+      setSavedList(saveSignatureToStorage(label, resolved.dataUrl));
     }
-    onSelectSignature(dataUrl, label);
+    onSelectSignature(resolved.dataUrl, label, resolved.aspectRatio);
     onClose();
   };
 
@@ -317,8 +344,20 @@ export function SignatureModal({
                   <button
                     type="button"
                     onClick={() => {
-                      onSelectSignature(sig.dataUrl, sig.label);
-                      onClose();
+                      const img = new Image();
+                      img.onload = () => {
+                        onSelectSignature(
+                          sig.dataUrl,
+                          sig.label,
+                          img.naturalWidth / Math.max(1, img.naturalHeight)
+                        );
+                        onClose();
+                      };
+                      img.onerror = () => {
+                        onSelectSignature(sig.dataUrl, sig.label);
+                        onClose();
+                      };
+                      img.src = sig.dataUrl;
                     }}
                     className="flex h-10 w-28 items-center justify-center overflow-hidden"
                     title={`Use ${sig.label}`}
@@ -509,7 +548,13 @@ export function SignatureModal({
                 <input
                   type="checkbox"
                   checked={removeWhiteBg}
-                  onChange={(e) => setRemoveWhiteBg(e.target.checked)}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    setRemoveWhiteBg(next);
+                    if (rawUploadDataUrl) {
+                      renderUploadPreview(rawUploadDataUrl, next);
+                    }
+                  }}
                   className="rounded border-slate-300 text-blue-600"
                 />
                 Auto-remove light/white background (make transparent)
@@ -523,7 +568,7 @@ export function SignatureModal({
                 <div className="flex h-28 items-center justify-center rounded-xl border border-slate-200 bg-[repeating-conic-gradient(#f1f5f9_0%_25%,#ffffff_0%_50%)] bg-[length:16px_16px] p-3">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={uploadPreview}
+                    src={uploadPreview.dataUrl}
                     alt="Uploaded signature preview"
                     className="max-h-24 object-contain"
                   />

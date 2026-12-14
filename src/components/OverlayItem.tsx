@@ -72,6 +72,7 @@ export function OverlayItem({
   onTypeOver,
 }: OverlayItemProps) {
   const [editing, setEditing] = useState(false);
+  const [fontSizeDraft, setFontSizeDraft] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const isEditing = selected && (editing || Boolean(autoEdit));
 
@@ -273,23 +274,33 @@ export function OverlayItem({
                   min={2}
                   max={72}
                   step={0.5}
-                  value={overlay.fontSize}
+                  value={fontSizeDraft ?? String(overlay.fontSize)}
                   aria-label="Font size in points"
+                  onFocus={(e) => {
+                    setFontSizeDraft(String(overlay.fontSize));
+                    e.currentTarget.select();
+                  }}
                   onChange={(e) => {
-                    const parsed = parseFloat(e.target.value);
-                    if (!Number.isNaN(parsed)) {
-                      updateTextOverlay(
-                        { fontSize: Math.max(2, Math.min(72, parsed)) },
-                        false
-                      );
+                    const raw = e.target.value;
+                    setFontSizeDraft(raw);
+                    const parsed = parseFloat(raw);
+                    if (!Number.isNaN(parsed) && parsed >= 2 && parsed <= 72) {
+                      updateTextOverlay({ fontSize: parsed }, false);
                     }
                   }}
-                  onBlur={() =>
-                    updateTextOverlay(
-                      { fontSize: Math.max(2, Math.min(72, overlay.fontSize)) },
-                      true
-                    )
-                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.currentTarget.blur();
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = parseFloat(fontSizeDraft ?? "");
+                    const clamped = Number.isNaN(parsed)
+                      ? overlay.fontSize
+                      : Math.max(2, Math.min(72, parsed));
+                    setFontSizeDraft(null);
+                    updateTextOverlay({ fontSize: clamped }, true);
+                  }}
                   className="w-10 rounded border border-slate-200 bg-slate-50 px-1 py-0.5 text-center text-[11px] font-medium text-slate-800 outline-none focus:border-blue-500 focus:bg-white"
                 />
                 <span>pt</span>

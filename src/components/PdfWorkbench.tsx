@@ -88,6 +88,7 @@ export function PdfWorkbench() {
   const [pendingSignature, setPendingSignature] = useState<{
     dataUrl: string;
     label?: string;
+    aspectRatio?: number;
   } | null>(null);
   const [scale, setScale] = useState(1.15);
   const [currentPage, setCurrentPage] = useState(1);
@@ -402,17 +403,25 @@ export function PdfWorkbench() {
           color: "#ffffff",
         };
       } else if (activeTool === "signature" && pendingSignature) {
-        const w = Math.min(0.32, 165 / pageMeta.visualWidth);
-        const h = Math.min(0.14, 58 / pageMeta.visualHeight);
+        const aspect = Math.max(0.3, Math.min(8, pendingSignature.aspectRatio ?? 2.8));
+        const targetWidthPt = Math.min(pageMeta.visualWidth * 0.34, 175);
+        let boxW = targetWidthPt / pageMeta.visualWidth;
+        let boxH = (targetWidthPt / aspect) / pageMeta.visualHeight;
+        const maxH = 0.22;
+        if (boxH > maxH) {
+          const factor = maxH / boxH;
+          boxH = maxH;
+          boxW *= factor;
+        }
         newOverlay = {
           id,
           type: "signature",
           pageIndex,
           rect: {
-            x: Math.max(0, Math.min(1 - w, normX - w / 2)),
-            y: Math.max(0, Math.min(1 - h, normY - h / 2)),
-            width: w,
-            height: h,
+            x: Math.max(0, Math.min(1 - boxW, normX - boxW / 2)),
+            y: Math.max(0, Math.min(1 - boxH, normY - boxH / 2)),
+            width: boxW,
+            height: boxH,
           },
           dataUrl: pendingSignature.dataUrl,
           label: pendingSignature.label,
@@ -832,7 +841,19 @@ export function PdfWorkbench() {
     ).length;
   }, [docMeta, acroValues, deletedFields]);
 
-  // Group fields by page for fast rendering
+  const activeOverlayCount = useMemo(
+    () =>
+      overlays.filter((o) => {
+        if (o.type === "text" || o.type === "date") {
+          return o.text.trim().length > 0 || o.whiteBackground;
+        }
+        if (o.type === "checkmark" || o.type === "cross") {
+          return o.checked !== false;
+        }
+        return true;
+      }).length,
+    [overlays]
+  );
   const fieldsByPage = useMemo(() => {
     const map = new Map<
       number,
@@ -913,6 +934,7 @@ export function PdfWorkbench() {
       const blob = new Blob([copy.buffer], { type: "application/pdf" });
       const url = URL.createObjectURL(blob);
       const win = window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
       if (win) {
         win.addEventListener("load", () => {
           win.focus();
@@ -958,20 +980,41 @@ export function PdfWorkbench() {
         return;
       }
       const { profile } = parsed;
+      const maxPage = docMeta ? docMeta.pageCount : Infinity;
+      const validOverlays = profile.overlays.filter(
+        (o) => o.pageIndex >= 0 && o.pageIndex < maxPage
+      );
+      const skipped = profile.overlays.length - validOverlays.length;
       updateState(
         (prev) => ({
           acroValues: {
             ...prev.acroValues,
             ...profile.acroValues,
           },
-          overlays: profile.overlays,
+          overlays: validOverlays,
           deletedFields: profile.deletedFields ?? [],
         }),
         true
       );
-      showToast("success", "Imported form answers from JSON.");
+      if (skipped > 0) {
+        showToast(
+          "info",
+          `Imported JSON (${skipped} overlay(s) skipped because this PDF has fewer pages).`
+        );
+      } else if (
+        docMeta &&
+        profile.fingerprint &&
+        profile.fingerprint !== docMeta.fingerprint
+      ) {
+        showToast(
+          "info",
+          "Imported JSON from a different PDF — please verify field positions."
+        );
+      } else {
+        showToast("success", "Imported form answers from JSON.");
+      }
     },
-    [updateState, showToast]
+    [docMeta, updateState, showToast]
   );
 
   const defaultExportName = useMemo(() => {
@@ -1382,7 +1425,10 @@ export function PdfWorkbench() {
 
           <button
             type="button"
-            onClick={() => setIsExportModalOpen(true)}
+            onClick={() => {
+              setExportWarnings([]);
+              setIsExportModalOpen(true);
+            }}
             className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700"
           >
             <FileCheck2 className="h-4 w-4" />
@@ -1645,29 +1691,31 @@ export function PdfWorkbench() {
         <SignatureModal
           isOpen={isSignatureModalOpen}
           onClose={() => setIsSignatureModalOpen(false)}
-          onSelectSignature={(dataUrl, label) => {
-            setPendingSignature({ dataUrl, label });
+          onSelectSignature={(dataUrl, label, aspectRatio) => {
+            setPendingSignature({ dataUrl, label, aspectRatio });
             setActiveTool("signature");
           }}
         />
       )}
 
       {/* Verify & Export Modal */}
-      <ExportModal
-        key={defaultExportName}
-        isOpen={isExportModalOpen}
-        defaultFileName={defaultExportName}
-        issues={validationIssues}
-        filledCount={filledFieldCount}
-        totalFields={activeFieldCount}
-        overlayCount={overlays.length}
-        isExporting={isExporting}
-        exportWarnings={exportWarnings}
-        onClose={() => setIsExportModalOpen(false)}
-        onJumpToIssue={handleJumpToIssue}
-        onDownload={handleDownloadPdf}
-        onPrint={handlePrintPdf}
-      />
+      {isExportModalOpen && (
+        <ExportModal
+          key={defaultExportName}
+          isOpen={isExportModalOpen}
+          defaultFileName={defaultExportName}
+          issues={validationIssues}
+          filledCount={filledFieldCount}
+          totalFields={activeFieldCount}
+          overlayCount={activeOverlayCount}
+          isExporting={isExporting}
+          exportWarnings={exportWarnings}
+          onClose={() => setIsExportModalOpen(false)}
+          onJumpToIssue={handleJumpToIssue}
+          onDownload={handleDownloadPdf}
+          onPrint={handlePrintPdf}
+        />
+      )}
     </div>
   );
 }
